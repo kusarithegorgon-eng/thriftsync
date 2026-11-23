@@ -5,6 +5,7 @@ import { useRouter } from '@/lib/router';
 import { getMessageSafetyError } from '@/lib/messageSafety';
 import { supabase, type Conversation, type Listing, type Message } from '@/lib/supabase';
 import { formatPrice, formatTimeAgo } from '@/lib/utils';
+import { MessageReportButton } from '@/components/MessageReportButton';
 
 type ConversationSummary = Conversation & {
   listing: Pick<Listing, 'id' | 'title' | 'price' | 'status' | 'listing_type'> | null;
@@ -291,6 +292,9 @@ export function MessagesPage({
                     <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${message.sender_id === user.id ? 'bg-ink-900 text-white' : 'bg-ink-100 text-ink-900'}`}>
                       <p className="whitespace-pre-wrap break-words text-sm">{message.body}</p>
                       <p className={`mt-1 text-[9px] ${message.sender_id === user.id ? 'text-white/60' : 'text-ink-400'}`}>{formatTimeAgo(message.created_at)}</p>
+                      {message.sender_id !== user.id && (
+                        <MessageReportButton messageId={message.id} source="marketplace" />
+                      )}
                     </div>
                   </div>
                 ))}

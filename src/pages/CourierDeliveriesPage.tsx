@@ -3,6 +3,7 @@ import { Camera, CheckCircle2, Clock, KeyRound, MapPin, Package, Truck } from 'l
 import { DeliveryChat } from '@/components/DeliveryChat';
 import { DeliveryProofImage } from '@/components/DeliveryProofImage';
 import { HandoffQrScanner } from '@/components/HandoffQrScanner';
+import { CourierLicenseVerificationPanel } from '@/components/CourierLicenseVerificationPanel';
 import { useAuth } from '@/lib/auth';
 import { useRouter } from '@/lib/router';
 import { supabase, type DeliveryJob, type DeliveryJobEvent } from '@/lib/supabase';
@@ -50,6 +51,8 @@ export function CourierDeliveriesPage() {
   const { navigate } = useRouter();
   const [jobs, setJobs] = useState<CourierJob[]>([]);
   const [loading, setLoading] = useState(true);
+  const [licenseStatusLoaded, setLicenseStatusLoaded] = useState(false);
+  const [licenseVerified, setLicenseVerified] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
@@ -62,6 +65,11 @@ export function CourierDeliveriesPage() {
   const [cameraError, setCameraError] = useState('');
   const cameraVideoRef = useRef<HTMLVideoElement>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+
+  const handleLicenseStatusChange = useCallback((verified: boolean, loaded: boolean) => {
+    setLicenseVerified(verified);
+    setLicenseStatusLoaded(loaded);
+  }, []);
 
   const stopCamera = useCallback(() => {
     cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -179,8 +187,15 @@ export function CourierDeliveriesPage() {
   }, [user, profile?.role]);
 
   useEffect(() => {
-    if (!authLoading) void loadJobs();
-  }, [authLoading, loadJobs]);
+    if (authLoading || !licenseStatusLoaded) return;
+    if (licenseVerified) {
+      void loadJobs();
+    } else {
+      setJobs([]);
+      setLoadError(null);
+      setLoading(false);
+    }
+  }, [authLoading, licenseStatusLoaded, licenseVerified, loadJobs]);
 
   async function runAction(jobId: string, operation: () => PromiseLike<RpcResponse>) {
     setActionLoadingId(jobId);
@@ -349,25 +364,36 @@ export function CourierDeliveriesPage() {
         <div>
           <p className="mb-1 text-xs font-medium uppercase tracking-wider text-terracotta-600">Courier workspace</p>
           <h1 className="font-serif text-3xl font-bold text-ink-900">My Deliveries</h1>
-          <p className="mt-1 text-sm text-ink-500">Accept your seller’s job, verify the pickup code, then confirm handoff with the buyer’s code.</p>
+          <p className="mt-1 text-sm text-ink-500">An approved, unexpired driver license is required before you can access delivery assignments.</p>
         </div>
-        <button type="button" onClick={() => void loadJobs()} disabled={loading} className="btn-secondary text-sm">
-          {loading ? 'Refreshing…' : 'Refresh'}
-        </button>
+        {licenseStatusLoaded && licenseVerified && (
+          <button type="button" onClick={() => void loadJobs()} disabled={loading} className="btn-secondary text-sm">
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        )}
       </div>
-      {loadError && <p role="alert" className="mb-4 rounded-lg bg-terracotta-50 p-3 text-sm text-terracotta-700">{loadError}</p>}
-      {loading && jobs.length === 0 ? (
-        <p className="py-12 text-center text-sm text-ink-500">Loading assigned deliveries…</p>
-      ) : jobs.length === 0 ? (
-        <div className="card py-12 text-center">
-          <Package className="mx-auto mb-3 h-10 w-10 text-ink-300" />
-          <p className="font-medium text-ink-800">No deliveries assigned</p>
-          <p className="mt-1 text-sm text-ink-500">New assignments from your seller will appear here.</p>
+      <CourierLicenseVerificationPanel onStatusChange={handleLicenseStatusChange} />
+      {!licenseStatusLoaded ? (
+        <p className="py-8 text-center text-sm text-ink-500">Checking driver license approval…</p>
+      ) : !licenseVerified ? (
+        <div className="card mb-4 p-4 text-sm text-ink-600">
+          Delivery access is locked until a system administrator approves a current driver license.
         </div>
       ) : (
-        <div className="space-y-4">
-          {jobs.map((job) => (
-            <article key={job.id} className="card p-4 sm:p-5">
+        <>
+          {loadError && <p role="alert" className="mb-4 rounded-lg bg-terracotta-50 p-3 text-sm text-terracotta-700">{loadError}</p>}
+          {loading && jobs.length === 0 ? (
+            <p className="py-12 text-center text-sm text-ink-500">Loading assigned deliveries…</p>
+          ) : jobs.length === 0 ? (
+            <div className="card py-12 text-center">
+              <Package className="mx-auto mb-3 h-10 w-10 text-ink-300" />
+              <p className="font-medium text-ink-800">No deliveries assigned</p>
+              <p className="mt-1 text-sm text-ink-500">New assignments from your seller will appear here.</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {jobs.map((job) => (
+                <article key={job.id} className="card p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="text-xs text-ink-400">{formatTimeAgo(job.created_at)}</p>
@@ -568,9 +594,11 @@ export function CourierDeliveriesPage() {
                   </ol>
                 </div>
               )}
-            </article>
-          ))}
-        </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
       )}
       {cameraJobId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 p-4" role="dialog" aria-modal="true" aria-label="Delivery proof camera">

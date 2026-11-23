@@ -2,9 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { BadgeCheck, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
+import { FileDropzone } from '@/components/FileDropzone';
+import { SmileIdVerificationFlow } from '@/components/SmileIdVerificationFlow';
 
 type VerificationSubmission = {
-  status: 'pending' | 'approved' | 'rejected';
+  id: string;
+  status: 'pending' | 'needs_review' | 'failed' | 'approved' | 'rejected';
+  verification_method: 'manual' | 'smile_id';
+  provider_status: string | null;
+  provider_reason: string | null;
+  verified_expires_on: string | null;
   review_note: string | null;
   submitted_at: string;
 };
@@ -38,7 +45,7 @@ export function SellerVerificationPanel({
     }
     const { data, error: loadError } = await supabase
       .from('seller_verification_submissions')
-      .select('status, review_note, submitted_at')
+      .select('id, status, verification_method, provider_status, provider_reason, verified_expires_on, review_note, submitted_at')
       .eq('boutique_id', boutiqueId)
       .eq('seller_id', user.id)
       .order('submitted_at', { ascending: false })
@@ -56,6 +63,16 @@ export function SellerVerificationPanel({
   useEffect(() => {
     void loadSubmission();
   }, [loadSubmission]);
+
+  const shouldPollSubmission = submission?.status === 'pending' || submission?.status === 'needs_review';
+
+  useEffect(() => {
+    if (!shouldPollSubmission) return;
+    const intervalId = window.setInterval(() => void loadSubmission(), 5000);
+    return () => window.clearInterval(intervalId);
+  }, [loadSubmission, shouldPollSubmission, submission?.id]);
+
+  const isVerified = verified || submission?.status === 'approved';
 
   async function submitDocument(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,21 +125,32 @@ export function SellerVerificationPanel({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold text-ink-900">Seller identity verification</h2>
-            {verified && (
+            {isVerified && (
               <span className="inline-flex items-center gap-1 rounded-full bg-sage-50 px-2 py-0.5 text-[10px] font-medium text-sage-700">
                 <BadgeCheck className="h-3 w-3" /> Verified
               </span>
             )}
           </div>
           <p className="mt-1 text-xs text-ink-500">
-            Identity documents are private and visible only to system administrators reviewing your submission.
+            Automated checks can verify a supported document and live selfie. Flagged cases require administrator review. Manual upload remains available if automated verification is not configured.
           </p>
           {loading ? (
             <p className="mt-3 text-xs text-ink-500">Loading verification status…</p>
-          ) : verified ? (
-            <p className="mt-3 text-xs text-sage-700">Your seller identity has been verified.</p>
-          ) : submission?.status === 'pending' ? (
-            <p className="mt-3 text-xs text-amber-700">Your identity document was submitted for administrator review.</p>
+          ) : isVerified ? (
+            <p className="mt-3 text-xs text-sage-700">
+              Your seller identity has been verified.
+              {submission?.verified_expires_on
+                ? ` Driver license valid through ${new Date(`${submission.verified_expires_on}T00:00:00`).toLocaleDateString()}.`
+                : ''}
+            </p>
+          ) : submission?.status === 'pending' && submission.verification_method === 'smile_id' ? (
+            <p className="mt-3 text-xs text-amber-700">Smile ID is processing your identity check. The browser submission message is not an approval.</p>
+          ) : submission?.status === 'pending' || submission?.status === 'needs_review' ? (
+            <p className="mt-3 text-xs text-amber-700">
+              {submission.verification_method === 'smile_id'
+                ? 'Your identity check needs administrator review.'
+                : 'Your identity document was submitted for administrator review.'}
+            </p>
           ) : (
             <form onSubmit={(event) => void submitDocument(event)} className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
               <label className="flex-1 text-xs text-ink-600">
@@ -135,16 +163,21 @@ export function SellerVerificationPanel({
                   {DOCUMENT_TYPES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </label>
-              <label className="flex-1 text-xs text-ink-600">
+              <div className="flex-1 text-xs text-ink-600">
                 Identity document (JPG, PNG, or PDF; max 8 MB)
-                <input
-                  type="file"
+                <FileDropzone
                   accept="image/jpeg,image/png,application/pdf"
-                  onChange={(event) => setFile(event.target.files?.[0] || null)}
-                  className="input-field mt-1 text-xs"
-                  required
-                />
-              </label>
+                  onFilesSelected={(selectedFiles) => setFile(selectedFiles[0] || null)}
+                  className="mt-1 flex min-h-14 cursor-pointer flex-col justify-center rounded-lg border border-dashed border-ink-300 bg-white px-3 py-2 text-xs hover:border-ink-500"
+                  draggingClassName="border-sage-500 bg-sage-50"
+                >
+                  {file ? (
+                    <span className="truncate font-medium text-sage-700">Selected: {file.name}</span>
+                  ) : (
+                    <span className="text-ink-500">Drop a document here or click to browse</span>
+                  )}
+                </FileDropzone>
+              </div>
               <label className="flex items-start gap-2 text-[10px] text-ink-600 sm:max-w-52">
                 <input
                   type="checkbox"
@@ -162,8 +195,23 @@ export function SellerVerificationPanel({
               </button>
             </form>
           )}
+          {!loading && !isVerified && submission?.status !== 'pending' && submission?.status !== 'needs_review' && (
+            <SmileIdVerificationFlow
+              role="seller"
+              boutiqueId={boutiqueId}
+              documentType={documentType}
+              onSubmitted={() => void loadSubmission()}
+            />
+          )}
           {submission?.status === 'rejected' && submission.review_note && (
             <p className="mt-2 text-xs text-terracotta-700">Review note: {submission.review_note}</p>
+          )}
+          {submission?.status === 'failed' && (
+            <p className="mt-2 text-xs text-terracotta-700">
+              {submission.provider_reason === 'token_issuance_failed'
+                ? 'Smile ID could not start this check. You can retry or use manual review.'
+                : 'Automated verification did not complete. You can retry or use manual review.'}
+            </p>
           )}
           {error && <p role="alert" className="mt-2 text-xs text-terracotta-700">{error}</p>}
         </div>

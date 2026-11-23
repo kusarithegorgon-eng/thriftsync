@@ -13,6 +13,9 @@ verify_jwt = true
 [functions.invite-courier]
 verify_jwt = false
 
+[functions.smile-kyc]
+verify_jwt = false
+
 [auth.email]
 enable_signup = true
 enable_confirmations = true

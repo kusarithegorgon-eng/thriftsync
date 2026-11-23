@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, FileImage, ShieldAlert, X } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase, type ReportCategory } from '@/lib/supabase';
+import { FileDropzone } from '@/components/FileDropzone';
 
 type ReportSubmissionModalProps = {
   open: boolean;
@@ -170,6 +171,8 @@ export function ReportSubmissionModal({
                 ['stolen_goods', 'Stolen or Prohibited / Illegal Goods'],
                 ['misleading_location', 'Misleading / False Location Tag'],
                 ['abusive_content', 'Abusive or Inappropriate Content / Images'],
+                ['harassment', 'Harassment'],
+                ['spam', 'Spam'],
               ] as const).map(([value, label]) => (
                 <button
                   key={value}
@@ -215,22 +218,18 @@ export function ReportSubmissionModal({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-ink-900 mb-2">Evidence Upload</label>
-            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-ink-200 bg-white p-5 text-center hover:border-ink-400 transition-colors">
+            <p className="mb-2 text-sm font-medium text-ink-900">Evidence Upload</p>
+            <FileDropzone
+              multiple
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              onFilesSelected={(selectedFiles) => setFiles(Array.from(selectedFiles))}
+              className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-ink-200 bg-white p-5 text-center transition-colors hover:border-ink-400"
+              draggingClassName="border-terracotta-500 bg-terracotta-50"
+            >
               <FileImage className="w-6 h-6 text-ink-400" />
-              <span className="text-sm font-medium text-ink-700">Add image proof (required)</span>
+              <span className="text-sm font-medium text-ink-700">Drop image proof here or click to browse (required)</span>
               <span className="text-xs text-ink-500">JPG, PNG, WebP, or GIF · up to five images, 5 MB each</span>
-              <input
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                className="hidden"
-                onChange={(event) => {
-                  setFiles(Array.from(event.target.files || []));
-                  event.currentTarget.value = '';
-                }}
-              />
-            </label>
+            </FileDropzone>
             {files.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {files.map((file) => (

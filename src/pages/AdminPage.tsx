@@ -17,9 +17,13 @@ import { useAuth } from '@/lib/auth';
 import { useRouter } from '@/lib/router';
 import { formatPrice, formatTimeAgo, cn } from '@/lib/utils';
 import { SellerVerificationAdminPanel } from '@/components/SellerVerificationAdminPanel';
+import { CourierLicenseVerificationAdminPanel } from '@/components/CourierLicenseVerificationAdminPanel';
 import { TransactionComplaintsAdminPanel } from '@/components/TransactionComplaintsAdminPanel';
 
-type GeneralReportWithEvidence = GeneralReport & { evidence_urls: string[] };
+type GeneralReportWithEvidence = GeneralReport & {
+  evidence_urls: string[];
+  moderation_history: ModerationAction[];
+};
 type AdminSummary = {
   total_accounts: number;
   seller_accounts: number;
@@ -68,6 +72,21 @@ const PROFILE_ROLE_OPTIONS: { value: Profile['role']; label: string }[] = [
   { value: 'moderator', label: 'Content Moderator' },
   { value: 'admin', label: 'System Administrator' },
 ];
+const MODERATION_ACTION_LABELS: Record<string, string> = {
+  report_classified: 'Priority classified',
+  report_review_started: 'Review started',
+  report_action_taken: 'Action taken',
+  report_no_violation: 'No violation found',
+  report_escalated: 'Escalated to administrator',
+  report_note_recorded: 'Previous moderator note',
+};
+const GENERAL_REPORT_STATUS_LABELS: Record<GeneralReport['status'], string> = {
+  pending_review: 'Pending Review',
+  under_review: 'Under Review',
+  action_taken: 'Action Taken',
+  no_violation: 'No Violation',
+  escalated: 'Escalated',
+};
 
 const HISTORY_VALUE_LABELS: Record<string, string> = {
   active: 'Active',
@@ -574,6 +593,26 @@ export function AdminPage() {
       return;
     }
     const rows = (data as GeneralReport[]) || [];
+    const reportIds = rows.map((report) => report.id);
+    const { data: historyRows, error: historyError } = reportIds.length > 0
+      ? await supabase
+        .from('moderation_actions')
+        .select('*')
+        .in('general_report_id', reportIds)
+        .order('created_at', { ascending: false })
+      : { data: [], error: null };
+    if (historyError) {
+      setGeneralReportsError(`Reports loaded, but moderation history could not be loaded: ${historyError.message}`);
+      return;
+    }
+    const historyByReport = new Map<string, ModerationAction[]>();
+    ((historyRows as ModerationAction[]) || []).forEach((entry) => {
+      if (!entry.general_report_id) return;
+      historyByReport.set(entry.general_report_id, [
+        ...(historyByReport.get(entry.general_report_id) || []),
+        entry,
+      ]);
+    });
     const withEvidence = await Promise.all(rows.map(async (report) => {
       const signedUrls = await Promise.all(report.evidence_paths.map(async (path) => {
         const { data: signed, error: signedError } = await supabase.storage
@@ -585,7 +624,11 @@ export function AdminPage() {
         }
         return signed.signedUrl;
       }));
-      return { ...report, evidence_urls: signedUrls };
+      return {
+        ...report,
+        evidence_urls: signedUrls,
+        moderation_history: historyByReport.get(report.id) || [],
+      };
     }));
     setGeneralReports(withEvidence);
     setGeneralReportsError(null);
@@ -744,7 +787,7 @@ export function AdminPage() {
 
   async function resolveGeneralReport(
     reportId: string,
-    action: 'resolve' | 'dismiss' | 'escalate',
+    action: 'action_taken' | 'no_violation' | 'escalate',
     notes: string,
   ) {
     setActionLoading(`general-report-${reportId}`);
@@ -758,18 +801,39 @@ export function AdminPage() {
       const result = data?.[0];
       if (!result?.success) throw new Error(result?.message || 'Report could not be updated.');
       setGeneralReports((current) => current.map((report) => report.id === reportId
-        ? {
-          ...report,
-          status: action === 'resolve' ? 'resolved' : action === 'dismiss' ? 'dismissed' : 'under_review',
-          admin_notes: notes,
-        }
+        ? { ...report, status: action === 'escalate' ? 'escalated' : action }
         : report));
       setGeneralReportNotes((current) => ({ ...current, [reportId]: '' }));
       setActionMessage({ id: `general-report-${reportId}`, text: result.message, success: true });
+      await loadGeneralReports();
     } catch (error) {
       setActionMessage({
         id: `general-report-${reportId}`,
         text: error instanceof Error ? error.message : 'Report action failed.',
+        success: false,
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  }
+
+  async function startGeneralReportReview(reportId: string) {
+    setActionLoading(`general-report-${reportId}`);
+    try {
+      const { data, error } = await supabase.rpc('start_general_report_review', {
+        p_report_id: reportId,
+        p_notes: generalReportNotes[reportId]?.trim() || null,
+      });
+      if (error) throw error;
+      const result = data?.[0];
+      if (!result?.success) throw new Error(result?.message || 'Report could not be moved into review.');
+      setGeneralReportNotes((current) => ({ ...current, [reportId]: '' }));
+      setActionMessage({ id: `general-report-${reportId}`, text: result.message, success: true });
+      await loadGeneralReports();
+    } catch (error) {
+      setActionMessage({
+        id: `general-report-${reportId}`,
+        text: error instanceof Error ? error.message : 'Report could not be moved into review.',
         success: false,
       });
     } finally {
@@ -796,6 +860,7 @@ export function AdminPage() {
         ? { ...report, moderation_priority: priority }
         : report));
       setActionMessage({ id: `general-report-${reportId}`, text: result.message, success: true });
+      await loadGeneralReports();
     } catch (error) {
       setActionMessage({
         id: `general-report-${reportId}`,
@@ -993,7 +1058,7 @@ export function AdminPage() {
               ? 'reports'
               : activeSection === 'accounts'
                 ? 'accounts'
-                : activeSection === 'history' ? 'history' : activeSection === 'seller-verification' ? 'seller verification' : activeSection === 'transaction-complaints' ? 'transaction complaints' : 'overview'}
+                : activeSection === 'history' ? 'history' : activeSection === 'seller-verification' ? 'identity verification' : activeSection === 'transaction-complaints' ? 'transaction complaints' : 'overview'}
         </button>
       </div>
 
@@ -1056,7 +1121,7 @@ export function AdminPage() {
               )}
             >
               <BadgeCheck className="h-4 w-4" aria-hidden="true" />
-              Seller Verification
+              Identity Verification
             </button>
             <button
               type="button"
@@ -1847,26 +1912,59 @@ export function AdminPage() {
                           stolen_goods: 'Stolen / Prohibited Goods',
                           misleading_location: 'False Location Tag',
                           abusive_content: 'Abusive Content',
+                          harassment: 'Harassment',
+                          spam: 'Spam',
                         }[report.violation_category]}
                       </span>
                       <span className={cn(
                         'badge',
-                        report.status === 'pending' || report.status === 'under_review'
+                        ['pending_review', 'under_review', 'escalated'].includes(report.status)
                           ? 'bg-amber-100 text-amber-700'
-                          : report.status === 'resolved'
+                          : report.status === 'action_taken'
                             ? 'bg-sage-100 text-sage-700'
                             : 'bg-ink-100 text-ink-600',
-                      )}>{report.status.replace('_', ' ')}</span>
+                      )}>{GENERAL_REPORT_STATUS_LABELS[report.status]}</span>
                     </div>
                     <p className="mb-2 text-[10px] text-ink-500">
                       Case priority: <span className="font-semibold uppercase">{report.moderation_priority}</span>
                     </p>
+                    {report.reported_listing_title && (
+                      <div className="mb-3 flex items-center gap-3 rounded-lg border border-ink-100 p-2">
+                        {report.reported_listing_images[0] && (
+                          <img
+                            src={report.reported_listing_images[0]}
+                            alt=""
+                            className="h-14 w-14 rounded-md object-cover"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-ink-800">{report.reported_listing_title}</p>
+                          {report.listing_id && (
+                            <button
+                              type="button"
+                              onClick={() => navigate({ name: 'listing', id: report.listing_id! })}
+                              className="mt-1 text-[10px] text-terracotta-700 underline"
+                            >
+                              Open current listing
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {report.reported_message_snapshot && (
+                      <blockquote className="mb-3 rounded-lg border-l-2 border-terracotta-400 bg-ink-50 p-3 text-xs text-ink-700">
+                        <span className="mb-1 block text-[10px] font-semibold uppercase text-ink-500">
+                          Reported {report.reported_message_source} message · {new Date(report.reported_message_sent_at!).toLocaleString()}
+                        </span>
+                        <span className="whitespace-pre-wrap break-words">{report.reported_message_snapshot}</span>
+                      </blockquote>
+                    )}
                     <p className="text-sm leading-relaxed text-ink-600">{report.description}</p>
                     <p className="mt-2 text-[11px] text-ink-400">
                       Listing: {report.listing_id || 'Seller profile'} · Evidence: {report.evidence_paths.length}
                     </p>
                   </div>
-                  {(isSystemAdmin || report.status === 'pending') && (
+                  {(isSystemAdmin || ['pending_review', 'under_review'].includes(report.status)) && (
                     <label className="flex shrink-0 items-center gap-2 text-xs text-ink-600">
                       Classify
                       <select
@@ -1886,27 +1984,7 @@ export function AdminPage() {
                       </select>
                     </label>
                   )}
-                  {isSystemAdmin && ['pending', 'under_review'].includes(report.status) && (
-                    <div className="flex shrink-0 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void resolveGeneralReport(report.id, 'dismiss', 'Dismissed after system administrator review.')}
-                        disabled={actionLoading === `general-report-${report.id}`}
-                        className="btn-secondary text-xs"
-                      >
-                        Dismiss
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void resolveGeneralReport(report.id, 'resolve', 'Resolved after system administrator review.')}
-                        disabled={actionLoading === `general-report-${report.id}`}
-                        className="btn-primary text-xs"
-                      >
-                        Resolve
-                      </button>
-                    </div>
-                  )}
-                  {!isSystemAdmin && report.status === 'pending' && (
+                  {['pending_review', 'under_review', 'escalated'].includes(report.status) && (
                     <div className="w-full space-y-2 sm:max-w-sm">
                       <textarea
                         value={generalReportNotes[report.id] || ''}
@@ -1914,43 +1992,58 @@ export function AdminPage() {
                           ...current,
                           [report.id]: event.target.value,
                         }))}
-                        placeholder="Document your review or explain why this needs escalation."
-                        aria-label="Content moderation decision notes"
+                        placeholder="Record the decision reason or escalation note."
+                        aria-label="Moderation decision notes"
                         className="input-field min-h-16 resize-y text-xs"
                       />
                       <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void resolveGeneralReport(report.id, 'dismiss', generalReportNotes[report.id]?.trim() || '')}
-                          disabled={actionLoading === `general-report-${report.id}` || !generalReportNotes[report.id]?.trim()}
-                          className="btn-secondary text-xs"
-                        >
-                          Dismiss
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void resolveGeneralReport(report.id, 'resolve', generalReportNotes[report.id]?.trim() || '')}
-                          disabled={actionLoading === `general-report-${report.id}` || !generalReportNotes[report.id]?.trim()}
-                          className="btn-primary text-xs"
-                        >
-                          Resolve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void resolveGeneralReport(report.id, 'escalate', generalReportNotes[report.id]?.trim() || '')}
-                          disabled={actionLoading === `general-report-${report.id}` || !generalReportNotes[report.id]?.trim()}
-                          className="btn-secondary text-xs"
-                        >
-                          Escalate
-                        </button>
+                        {report.status === 'pending_review' && (
+                          <button
+                            type="button"
+                            onClick={() => void startGeneralReportReview(report.id)}
+                            disabled={actionLoading === `general-report-${report.id}`}
+                            className="btn-secondary text-xs"
+                          >
+                            Start Review
+                          </button>
+                        )}
+                        {(isSystemAdmin || report.status === 'under_review') && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void resolveGeneralReport(report.id, 'action_taken', generalReportNotes[report.id]?.trim() || '')}
+                              disabled={actionLoading === `general-report-${report.id}` || !generalReportNotes[report.id]?.trim()}
+                              className="btn-primary text-xs"
+                            >
+                              Action Taken
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void resolveGeneralReport(report.id, 'no_violation', generalReportNotes[report.id]?.trim() || '')}
+                              disabled={actionLoading === `general-report-${report.id}` || !generalReportNotes[report.id]?.trim()}
+                              className="btn-secondary text-xs"
+                            >
+                              No Violation
+                            </button>
+                          </>
+                        )}
+                        {!isSystemAdmin && report.status === 'under_review' && (
+                          <button
+                            type="button"
+                            onClick={() => void resolveGeneralReport(report.id, 'escalate', generalReportNotes[report.id]?.trim() || '')}
+                            disabled={actionLoading === `general-report-${report.id}` || !generalReportNotes[report.id]?.trim()}
+                            className="btn-secondary text-xs"
+                          >
+                            Escalate
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
-                  {!isSystemAdmin && report.status === 'under_review' && (
+                  {!isSystemAdmin && report.status === 'escalated' && (
                     <p className="text-xs text-ink-500">Escalated; awaiting system administrator review.</p>
                   )}
                 </div>
-                {report.admin_notes && <p className="mt-2 text-xs text-ink-500">Review notes: {report.admin_notes}</p>}
                 <div className="mt-3 flex flex-wrap gap-2">
                   {report.evidence_urls.filter(Boolean).map((url, index) => (
                     <a key={`${report.id}-${index}`} href={url} target="_blank" rel="noreferrer" className="text-xs text-terracotta-600 underline">
@@ -1958,6 +2051,26 @@ export function AdminPage() {
                     </a>
                   ))}
                 </div>
+                  {report.moderation_history.length > 0 && (
+                    <details className="mt-3 border-t border-ink-100 pt-3">
+                      <summary className="cursor-pointer text-xs font-medium text-ink-700">
+                        Moderation history ({report.moderation_history.length})
+                      </summary>
+                      <ol className="mt-2 space-y-2">
+                        {report.moderation_history.map((entry) => (
+                          <li key={entry.id} className="rounded-md bg-ink-50 p-2 text-[11px] text-ink-600">
+                            <p className="font-medium text-ink-800">
+                              {MODERATION_ACTION_LABELS[entry.action] || entry.action.replace(/_/g, ' ')}
+                              {entry.actor_id && ` · Account ${entry.actor_id.slice(0, 8)}`}
+                            </p>
+                            {entry.classification && <p>Priority: {entry.classification}</p>}
+                            {entry.notes && <p className="whitespace-pre-wrap">{entry.notes}</p>}
+                            <time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time>
+                          </li>
+                        ))}
+                      </ol>
+                    </details>
+                  )}
                 {actionMessage?.id === `general-report-${report.id}` && (
                   <p role="status" className={cn('mt-2 text-xs', actionMessage.success ? 'text-sage-700' : 'text-terracotta-700')}>
                     {actionMessage.text}
@@ -1970,7 +2083,10 @@ export function AdminPage() {
       </section>}
 
       {isSystemAdmin && activeSection === 'seller-verification' && (
-        <SellerVerificationAdminPanel refreshKey={sellerVerificationRefresh} />
+        <>
+          <SellerVerificationAdminPanel refreshKey={sellerVerificationRefresh} />
+          <CourierLicenseVerificationAdminPanel />
+        </>
       )}
       {isSystemAdmin && activeSection === 'transaction-complaints' && (
         <TransactionComplaintsAdminPanel refreshKey={transactionComplaintsRefresh} />

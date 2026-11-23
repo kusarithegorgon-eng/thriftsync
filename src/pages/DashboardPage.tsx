@@ -36,6 +36,9 @@ type SellerManagedCourier = {
   account_status: Profile['account_status'];
   is_active: boolean;
   created_at: string;
+  license_status: string;
+  license_expires_on: string | null;
+  license_valid: boolean;
 };
 type SellerAnalytics = {
   completed_sales: number;
@@ -825,11 +828,21 @@ export function DashboardPage() {
             </div>
             {boutique && (
               <section className="border-b border-ink-100 bg-ink-50/50 p-4">
-                <div className="mb-3">
-                  <h3 className="text-sm font-medium text-ink-900">Your delivery drivers</h3>
-                  <p className="mt-1 text-xs text-ink-500">
-                    Invite a new driver or link an existing courier account. Only your active drivers can be assigned to your orders.
-                  </p>
+                <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-medium text-ink-900">Your delivery drivers</h3>
+                    <p className="mt-1 text-xs text-ink-500">
+                      Drivers must have an administrator-approved, unexpired driver license before they can be activated or assigned.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadSellerCouriers()}
+                    disabled={courierManagementLoading}
+                    className="btn-secondary px-2 py-1 text-[10px]"
+                  >
+                    Refresh driver statuses
+                  </button>
                 </div>
                 <form onSubmit={(event) => void inviteCourier(event)} className="grid gap-2 sm:grid-cols-2">
                   <input
@@ -889,14 +902,22 @@ export function DashboardPage() {
                         <p className="truncate text-xs font-medium text-ink-800">{courier.display_name || 'Unnamed driver'}</p>
                         <p className="text-[10px] text-ink-500">
                           {courier.account_role === 'courier' && courier.account_status === 'active'
-                            ? courier.is_active ? 'Ready for assignments' : 'Paused'
+                            ? !courier.license_valid
+                              ? courier.license_status === 'pending'
+                                ? 'Driver license pending administrator review'
+                                : courier.license_status === 'approved' && courier.license_expires_on
+                                  ? `Driver license expired ${new Date(`${courier.license_expires_on}T00:00:00`).toLocaleDateString()}`
+                                  : 'Driver license verification required'
+                              : courier.is_active ? 'Verified and ready for assignments' : 'Verified but paused'
                             : 'Account unavailable'}
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => void toggleCourierActive(courier)}
-                        disabled={courier.account_role !== 'courier' || courier.account_status !== 'active'}
+                        disabled={courier.account_role !== 'courier'
+                          || courier.account_status !== 'active'
+                          || (!courier.license_valid && !courier.is_active)}
                         className="btn-secondary shrink-0 px-2 py-1 text-[10px]"
                       >
                         {courier.is_active ? 'Pause' : 'Reactivate'}
@@ -1024,7 +1045,8 @@ export function DashboardPage() {
                               {sellerCouriers
                                 .filter((courier) => courier.account_role === 'courier'
                                   && courier.account_status === 'active'
-                                  && courier.is_active)
+                                  && courier.is_active
+                                  && courier.license_valid)
                                 .map((courier) => (
                                   <option key={courier.courier_id} value={courier.courier_id}>
                                     {courier.display_name}
@@ -1036,7 +1058,8 @@ export function DashboardPage() {
                               disabled={orderActionLoading === order.id || !sellerCouriers.some((courier) =>
                                 courier.account_role === 'courier'
                                 && courier.account_status === 'active'
-                                && courier.is_active)}
+                                && courier.is_active
+                                && courier.license_valid)}
                               className="btn-primary shrink-0 text-xs"
                             >
                               {orderActionLoading === order.id

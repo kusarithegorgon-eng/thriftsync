@@ -4,6 +4,7 @@ import { supabase, type Boutique, type ImageMetadata, type ImageAngle, type List
 import { resizeImage, CEBU_BARANGAYS, isWithinCebu, cn } from '@/lib/utils';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
+import { FileDropzone } from '@/components/FileDropzone';
 
 type UploadedImage = {
   url: string;
@@ -320,6 +321,11 @@ export function SellPage({ listingId }: { listingId?: string }) {
 
     if (file.size > 10 * 1024 * 1024) {
       setUploadError('Image must be under 10MB');
+      setUploading(false);
+      return;
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setUploadError('Choose a JPG, PNG, or WebP image.');
       setUploading(false);
       return;
     }
@@ -847,7 +853,12 @@ export function SellPage({ listingId }: { listingId?: string }) {
                             </button>
                           </>
                         ) : (
-                          <label className="cursor-pointer flex flex-col items-center gap-1 p-2 text-center">
+                          <FileDropzone
+                            accept="image/jpeg,image/png,image/webp"
+                            onFilesSelected={(selectedFiles) => void handleImageUpload(selectedFiles, opt.value)}
+                            className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 p-2 text-center"
+                            draggingClassName="rounded-lg bg-sage-50 ring-2 ring-sage-400"
+                          >
                             {opt.required ? (
                               <Upload className="w-5 h-5 text-terracotta-400" />
                             ) : (
@@ -856,13 +867,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
                             <span className={cn('text-[10px] font-medium', opt.required ? 'text-terracotta-600' : 'text-ink-400')}>
                               {opt.label}{opt.required ? ' *' : ''}
                             </span>
-                            <input
-                              type="file"
-                              accept="image/jpeg,image/png,image/webp"
-                              className="hidden"
-                              onChange={(e) => e.target.files && handleImageUpload(e.target.files, opt.value)}
-                            />
-                          </label>
+                            <span className="text-[9px] text-ink-400">Drop or browse</span>
+                          </FileDropzone>
                         )}
                       </div>
                       {img && (

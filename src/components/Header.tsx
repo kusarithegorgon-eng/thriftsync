@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Gavel, Search, Heart, ShoppingBag, Menu, X, Store, User, LayoutDashboard, Package, Tag, MapPin, ShieldCheck, MessageCircle, Bell, ArrowLeftRight, Truck, History } from 'lucide-react';
+import { Gavel, Search, Heart, ShoppingBag, Menu, X, Store, User, LayoutDashboard, Package, Tag, MapPin, ShieldCheck, MessageCircle, Bell, ArrowLeftRight, Truck, History, FileText } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { useCart } from '@/lib/cart';
@@ -140,6 +140,8 @@ export function Header() {
         return;
       }
       navigate({ name: order.buyer_id === user?.id ? 'orders' : 'dashboard' });
+    } else if (notification.entity_type === 'report') {
+      navigate({ name: 'my-reports' });
     } else if (notification.entity_type === 'listing') {
       navigate({ name: 'listing', id: notification.entity_id });
     } else {
@@ -338,6 +340,9 @@ export function Header() {
                       <MenuItem icon={<Package className="w-4 h-4" />} onClick={() => navigate({ name: 'orders' })}>
                         My Orders
                       </MenuItem>
+                      <MenuItem icon={<FileText className="w-4 h-4" />} onClick={() => navigate({ name: 'my-reports' })}>
+                        My Reports
+                      </MenuItem>
                       <MenuItem icon={<ArrowLeftRight className="w-4 h-4" />} onClick={() => navigate({ name: 'trades' })}>
                         My Trades
                       </MenuItem>
@@ -432,6 +437,9 @@ export function Header() {
               )}
               <MobileNavLink onClick={() => navigate({ name: 'orders' })} icon={<Package className="w-4 h-4" />}>
                 My Orders
+              </MobileNavLink>
+              <MobileNavLink onClick={() => navigate({ name: 'my-reports' })} icon={<FileText className="w-4 h-4" />}>
+                My Reports
               </MobileNavLink>
               <MobileNavLink onClick={() => navigate({ name: 'trades' })} icon={<ArrowLeftRight className="w-4 h-4" />}>
                 My Trades

@@ -14,6 +14,7 @@ export type Route =
   | { name: 'checkout' }
   | { name: 'auth' }
   | { name: 'orders' }
+  | { name: 'my-reports' }
   | { name: 'trades'; listingId?: string }
   | { name: 'contact' }
   | { name: 'vouchers' }
@@ -76,6 +77,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       setRoute({ name: 'auth' });
     } else if (parts[0] === 'orders') {
       setRoute({ name: 'orders' });
+    } else if (parts[0] === 'my-reports') {
+      setRoute({ name: 'my-reports' });
     } else if (parts[0] === 'trades') {
       setRoute({ name: 'trades', listingId: params.get('listing') || undefined });
     } else if (parts[0] === 'contact') {

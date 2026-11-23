@@ -14,6 +14,7 @@ import { CheckoutPage } from '@/pages/CheckoutPage';
 import { WishlistPage } from '@/pages/WishlistPage';
 import { RecentlyViewedPage } from '@/pages/RecentlyViewedPage';
 import { OrdersPage } from '@/pages/OrdersPage';
+import { MyReportsPage } from '@/pages/MyReportsPage';
 import { TradesPage } from '@/pages/TradesPage';
 import { SellPage } from '@/pages/SellPage';
 import { DashboardPage } from '@/pages/DashboardPage';
@@ -57,6 +58,8 @@ function RouteRenderer() {
       return <RecentlyViewedPage />;
     case 'orders':
       return <OrdersPage />;
+    case 'my-reports':
+      return <MyReportsPage />;
     case 'trades':
       return <TradesPage requestedListingId={route.listingId} />;
     case 'contact':

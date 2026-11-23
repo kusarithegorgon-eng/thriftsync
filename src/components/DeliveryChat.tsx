@@ -3,6 +3,7 @@ import { MessageCircle, Send } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { getMessageSafetyError } from '@/lib/messageSafety';
 import { supabase } from '@/lib/supabase';
+import { MessageReportButton } from '@/components/MessageReportButton';
 
 type DeliveryChatMessage = {
   id: string;
@@ -189,6 +190,7 @@ export function DeliveryChat({
                 <p className="mt-1 text-right text-[9px] opacity-60">
                   {new Date(message.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                 </p>
+                {!isOwnMessage && <MessageReportButton messageId={message.id} source="delivery" />}
               </div>
             </div>
           );

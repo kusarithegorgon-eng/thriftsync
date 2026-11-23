@@ -46,6 +46,9 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    [`private seller identity verification`](./supabase/migrations/20261123081800_seller_identity_verification.sql),
    [`QR-confirmed local pickup handoff`](./supabase/migrations/20261123081850_local_pickup_qr_confirmation.sql),
    [`order transaction complaints`](./supabase/migrations/20261123081900_order_transaction_complaints.sql),
+   [`complete content moderation workflow`](./supabase/migrations/20261123100000_complete_content_moderation_workflow.sql),
+   [`verified courier driver licenses`](./supabase/migrations/20261123110000_require_verified_courier_license.sql),
+   [`automated Smile ID verification`](./supabase/migrations/20261123120000_smile_id_automated_verification.sql),
    and any subsequent migrations in timestamp order in the Supabase SQL Editor.
 2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL` and
    `VITE_SUPABASE_ANON_KEY` from your Supabase project's API settings. The
@@ -83,6 +86,11 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    provider in Supabase Auth, configure its client credentials and callback URL,
    and allow the frontend origin as a redirect URL. The X button uses
    Supabase's `x` provider (OAuth 2.0).
+   System administrators can assign the separate Content Moderator role.
+   Moderators review listing and user reports, record decisions, escalate
+   sensitive cases, and can report individual buyer/seller or delivery-chat
+   messages without receiving unrestricted chat access. Reporters can track
+   their case status in **My Reports** and receive in-app status notifications.
    Configure the Supabase **Invite user** email template to include its
    confirmation link; invited drivers use it to create their password.
 4. Deploy the `auction-ops` Edge Function in `supabase/functions/auction-ops`
@@ -128,6 +136,32 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    Gateway JWT verification is disabled for this function so unauthenticated
    browser preflight requests can reach its CORS handler; the function itself
    still validates the seller's bearer token before processing any POST.
+
+   Automated seller identity and courier license checks use Smile ID's hosted
+   web flow. Create a Smile ID partner account and sandbox API credential, then
+   set the credentials only as Supabase Edge Function secrets and deploy the
+   `smile-kyc` function:
+
+   ```sh
+   npx supabase functions deploy smile-kyc --no-verify-jwt --project-ref <project-ref>
+   npx supabase secrets set \
+     SMILE_ID_PARTNER_ID=<sandbox-partner-id> \
+     SMILE_ID_API_KEY=<sandbox-api-key> \
+     SMILE_ID_ENVIRONMENT=sandbox \
+     APP_URL=https://your-frontend.example \
+     --project-ref <project-ref>
+   ```
+
+   Add `https://<project-ref>.supabase.co/functions/v1/smile-kyc` as the
+   callback URL in Smile ID's sandbox security settings. The function verifies
+   Smile ID's webhook signature and separately validates the user's bearer
+   token for session creation. Use sandbox credentials first; production keys
+   and production callback configuration are separate. Check Smile ID's current
+   pricing and data-retention terms before enabling production verification.
+   Clean verification images are not retained by ThriftSync; images for
+   exception cases are private and require an administrator to log a reason
+   before viewing. Manual document upload remains available if the provider is
+   not configured.
 
    PayMongo checkout reserves each listing for 20 minutes before opening the
    hosted payment page. Deploy the updated `paymongo-checkout` function and
@@ -182,7 +216,8 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
 
 Apply the courier delivery, seller-managed couriers, and shared buyer/seller
 account migrations above, plus the delivery chat, unread-state, and delivery
-photo proof migrations, then deploy `invite-courier`. Every account can shop
+photo proof migrations and verified courier driver license migration, then
+deploy `invite-courier`. Every account can shop
 and sell; a user must own an active boutique before the delivery-driver tools
 become available in **Seller Dashboard → Transaction History**. The boutique
 owner can invite a new driver by name and email, or link an existing active
@@ -191,6 +226,13 @@ create a password. For each paid courier order, the boutique owner chooses one
 of their active drivers and gives them the
 private pickup code in person. Administrators do not create courier accounts
 or assign drivers to orders. Drivers accept jobs in **Courier Deliveries**,
+but first must verify a driver license. Smile ID can automatically approve a
+clear, matching, unexpired license; flagged cases and manual-upload submissions
+require administrator review. Only an approved, unexpired license can be
+assigned or used to access delivery jobs and delivery chat. Sensitive images
+are not exposed in the admin queue; viewing them requires a logged access
+reason, and they can be permanently deleted after review while retaining the
+outcome.
 verify the pickup code, and confirm arrival with the buyer's private delivery
 code. The buyer sees the delivery code after the driver collects the parcel.
 Delivery progress is recorded in events, and a driver can access only jobs

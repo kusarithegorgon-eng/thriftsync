@@ -29,7 +29,9 @@ export function LegalPage({ document }: { document: LegalDocument }) {
           <h1 className="font-serif text-3xl font-bold text-ink-900">{titles[document]}</h1>
         </div>
       </div>
-      <p className="text-sm text-ink-400 mb-8">Effective date: 11 October 2026 · Last updated: 11 October 2026</p>
+      <p className="text-sm text-ink-400 mb-8">
+        Effective date: 11 October 2026 · Last updated: {document === 'privacy' ? '23 November 2026' : '11 October 2026'}
+      </p>
 
       <div className="space-y-8 text-sm leading-7 text-ink-600">
         {document === 'privacy' && <PrivacyNotice />}
@@ -70,7 +72,7 @@ function PrivacyNotice() {
       <Section title="Information we handle">
         <ul className="list-disc pl-5 space-y-1">
           <li>Account details such as email address, display name, account ID, and seller/buyer role.</li>
-          <li>Identity documents submitted voluntarily for seller identity verification and the resulting review status.</li>
+          <li>Identity documents, legal names, and account email submitted for seller/courier verification, plus selfie and liveness data sent to Smile ID when you choose automated verification. We retain only verification outcomes and limited review metadata for clear automated checks.</li>
           <li>Store and product details, product photos, messages, reviews, bids, wishlist activity, and private recently viewed history.</li>
           <li>Order details, delivery or pickup address details, voucher use, trade activity, and transaction complaints you submit.</li>
           <li>Location details, such as a boutique location or delivery coordinates, when you provide them.</li>
@@ -92,19 +94,35 @@ function PrivacyNotice() {
           advertising through this application.
         </p>
         <p className="mt-2">
-          Seller identity documents are used only for administrator review of a seller verification
-          request and marketplace trust and safety. They are stored in a private bucket, are not
-          shown on public profiles, and are accessible only to system administrators while stored.
-          After a decision, an administrator can permanently delete the document while keeping the
-          verification outcome. Review the current privacy contact details before submitting an ID.
+          If you choose automated verification, ThriftSync sends your ID image, legal name, account
+          email, selfie, and liveness capture directly to Smile ID for document-authenticity,
+          face-match, expiry, and fraud checks. Smile ID's hosted verification flow processes this
+          data under its own privacy, security, and retention terms; review the{' '}
+          <a href="https://usesmileid.com/privacy" target="_blank" rel="noreferrer" className="text-terracotta-700 underline">
+            Smile ID Privacy Notice
+          </a>
+          {' '}before consenting. ThriftSync
+          does not keep the images for a clean automated result. Images for a flagged exception may
+          be copied to private storage for a limited administrator review, and every in-app document
+          view requires a stated reason and is logged. An administrator can permanently delete
+          exception images while retaining the outcome and limited audit record. Automated results
+          that are unclear or flagged are not automatically approved or rejected.
+        </p>
+        <p className="mt-2">
+          Courier delivery access requires a driver license with a clear verification result and
+          unexpired date. Seller identity verification does not block browsing or listing; ThriftSync
+          does not currently offer seller payout withdrawals. Review the current privacy contact
+          details before submitting an identity document or selfie.
         </p>
       </Section>
       <Section title="Sharing and service providers">
         <p>
           Information is available to other users when you choose to publish it (for example, public
           store profiles, listings, reviews, and listing photos). We use Supabase for authentication,
-          database, and file storage infrastructure. We may disclose information where necessary to
-          operate the service, comply with a lawful request, protect users or rights, or handle a
+          database, and file storage infrastructure, and Smile ID when you consent to automated
+          identity verification. Smile ID may process data in the locations and for the periods
+          described in its own privacy and service terms. We may disclose information where necessary
+          to operate the service, comply with a lawful request, protect users or rights, or handle a
           business transfer. We do not sell personal information.
         </p>
       </Section>

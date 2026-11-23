@@ -59,7 +59,7 @@ export type SellerAuctionBid = {
   id: string; listing_id: string; bidder_id: string; display_name: string; avatar_url: string | null;
   profile_url: string; feedback_score: number | null; amount: number; is_winning: boolean; created_at: string;
 };
-export type ReportCategory = 'illegal_item' | 'counterfeit_item' | 'stolen_goods' | 'misleading_location' | 'abusive_content' | 'product_fraud';
+export type ReportCategory = 'illegal_item' | 'counterfeit_item' | 'stolen_goods' | 'misleading_location' | 'abusive_content' | 'harassment' | 'spam' | 'product_fraud';
 export type ReportStatus = 'pending' | 'under_review' | 'resolved_refunded' | 'resolved_dismissed';
 export type Report = {
   id: string; reporter_id: string; reported_user_id: string; listing_id: string | null; order_id: string | null;
@@ -70,7 +70,10 @@ export type GeneralReportCategory = Exclude<ReportCategory, 'illegal_item' | 'pr
 export type GeneralReport = {
   id: string; reporter_id: string; reported_user_id: string; listing_id: string | null;
   violation_category: GeneralReportCategory; description: string; evidence_paths: string[];
-  status: 'pending' | 'under_review' | 'resolved' | 'dismissed'; admin_notes: string | null;
+  status: 'pending_review' | 'under_review' | 'action_taken' | 'no_violation' | 'escalated'; admin_notes: string | null;
+  reported_message_source: 'marketplace' | 'delivery' | null; reported_message_id: string | null;
+  reported_message_snapshot: string | null; reported_message_sent_at: string | null;
+  reported_listing_title: string | null; reported_listing_images: string[];
   moderation_priority: 'low' | 'normal' | 'high' | 'urgent'; created_at: string;
 };
 export type ModerationAction = {
@@ -108,7 +111,7 @@ export type AuctionWinnerNotification = {
 };
 export type MarketplaceNotification = {
   id: string; recipient_id: string;
-  notification_type: string; entity_type: 'order' | 'listing' | 'checkout'; entity_id: string;
+  notification_type: string; entity_type: 'order' | 'listing' | 'checkout' | 'report'; entity_id: string;
   dedupe_key: string; title: string; body: string; read_at: string | null; created_at: string;
 };
 export type Review = { id: string; boutique_id: string; reviewer_id: string; rating: number; body: string | null; created_at: string };
