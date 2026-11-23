@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, CheckCircle2, Clock, MessageCircle, Package } from 'lucide-react';
+import { ArrowLeftRight, CheckCircle2, Clock, MessageCircle, Package, Star } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { useRouter } from '@/lib/router';
 import {
@@ -9,7 +9,11 @@ import {
 } from '@/lib/supabase';
 import { formatPrice, formatTimeAgo } from '@/lib/utils';
 
-type BarterListing = Pick<Listing, 'id' | 'title' | 'images' | 'price' | 'barter_enabled' | 'status' | 'listing_type' | 'category' | 'era'>;
+type BarterListing = Pick<Listing, 'id' | 'title' | 'images' | 'price' | 'barter_enabled' | 'status' | 'listing_type' | 'category' | 'era' | 'condition_grade'>;
+type BarterPreference = Pick<Listing, 'category' | 'condition_grade' | 'price'>;
+const CONDITION_RANK: Record<NonNullable<Listing['condition_grade']>, number> = {
+  Distressed: 1, Fair: 2, Good: 3, Excellent: 4, Mint: 5,
+};
 
 const STATUS_LABELS: Record<string, string> = {
   PENDING: 'Awaiting response',
@@ -45,7 +49,7 @@ export function TradesPage({ requestedListingId }: { requestedListingId?: string
     const [{ data: offerData, error: offersError }, { data: boutiques, error: boutiquesError }] = await Promise.all([
       supabase
         .from('trade_offers')
-        .select('*, trade_items(*, listings(id, title, images, price)), trade_shipments(*)')
+        .select('*, trade_items(*, listings(id, title, images, price)), trade_shipments(*), trade_reviews(*)')
         .or(`initiator_id.eq.${user.id},recipient_id.eq.${user.id}`)
         .order('created_at', { ascending: false }),
       supabase
@@ -77,7 +81,7 @@ export function TradesPage({ requestedListingId }: { requestedListingId?: string
 
     const { data: listingData, error: listingsError } = await supabase
       .from('listings')
-      .select('id, title, images, price, barter_enabled, status, listing_type, category, era')
+      .select('id, title, images, price, barter_enabled, status, listing_type, category, era, condition_grade')
       .in('boutique_id', boutiqueIds)
       .eq('status', 'active')
       .eq('moderation_status', 'approved')
@@ -91,6 +95,26 @@ export function TradesPage({ requestedListingId }: { requestedListingId?: string
       const ownedListings = (listingData as BarterListing[]) || [];
       setMyListings(ownedListings);
       if (ownedListings.length > 0) {
+        let wishlistPreferences: BarterPreference[] = [];
+        const { data: wishlist, error: wishlistError } = await supabase
+          .from('wishlists')
+          .select('listing_id')
+          .eq('user_id', user.id)
+          .limit(50);
+        if (wishlistError) {
+          setError(`Could not load your barter preferences: ${wishlistError.message}`);
+        } else if (wishlist?.length) {
+          const { data: preferenceListings, error: preferenceError } = await supabase
+            .from('listings')
+            .select('category, condition_grade, price')
+            .in('id', wishlist.map((entry) => entry.listing_id));
+          if (preferenceError) {
+            setError(`Could not load your saved-item preferences: ${preferenceError.message}`);
+          } else {
+            wishlistPreferences = (preferenceListings || []) as BarterPreference[];
+          }
+        }
+
         const { data: candidateData, error: candidateError } = await supabase
           .from('listings')
           .select('*, boutiques(id, name, slug, logo_url, seller_id, seller_rating_avg, seller_rating_count)')
@@ -108,13 +132,41 @@ export function TradesPage({ requestedListingId }: { requestedListingId?: string
           const scored = candidates.map((candidate) => {
             const score = Math.max(...ownedListings.map((ownListing) => {
               let match = 0;
-              if (ownListing.category && candidate.category === ownListing.category) match += 4;
-              if (ownListing.era && candidate.era === ownListing.era) match += 2;
+              if (ownListing.category && candidate.category === ownListing.category) match += 5;
+              if (ownListing.era && candidate.era === ownListing.era) match += 1;
+              const ownCondition = ownListing.condition_grade
+                ? CONDITION_RANK[ownListing.condition_grade]
+                : undefined;
+              const candidateCondition = candidate.condition_grade
+                ? CONDITION_RANK[candidate.condition_grade]
+                : undefined;
+              if (ownCondition && candidateCondition) {
+                const conditionGap = Math.abs(ownCondition - candidateCondition);
+                match += conditionGap === 0 ? 3 : conditionGap === 1 ? 2 : conditionGap === 2 ? 1 : 0;
+              }
               const priceRatio = Number(candidate.price) / Math.max(Number(ownListing.price), 1);
-              if (priceRatio >= 0.5 && priceRatio <= 2) match += 1;
+              if (priceRatio >= 0.8 && priceRatio <= 1.25) match += 3;
+              else if (priceRatio >= 0.5 && priceRatio <= 2) match += 1;
               return match;
             }));
-            return { candidate, score };
+            const preferenceScore = wishlistPreferences.reduce((sum, preference) => {
+              let preferenceMatch = 0;
+              if (preference.category && candidate.category === preference.category) preferenceMatch += 3;
+              const preferenceRank = preference.condition_grade
+                ? CONDITION_RANK[preference.condition_grade]
+                : undefined;
+              const candidateRank = candidate.condition_grade
+                ? CONDITION_RANK[candidate.condition_grade]
+                : undefined;
+              if (preferenceRank && candidateRank) {
+                const conditionGap = Math.abs(preferenceRank - candidateRank);
+                preferenceMatch += conditionGap === 0 ? 2 : conditionGap === 1 ? 1 : 0;
+              }
+              const preferencePriceRatio = Number(candidate.price) / Math.max(Number(preference.price), 1);
+              if (preferencePriceRatio >= 0.8 && preferencePriceRatio <= 1.25) preferenceMatch += 2;
+              return sum + preferenceMatch;
+            }, 0);
+            return { candidate, score: score + preferenceScore };
           });
           setRecommendedListings(scored
             .filter((entry) => entry.score > 0)
@@ -227,6 +279,24 @@ export function TradesPage({ requestedListingId }: { requestedListingId?: string
     setActionLoading(null);
   }
 
+  async function submitTradeReview(offerId: string, rating: number, body: string) {
+    setActionLoading(offerId);
+    setError(null);
+    setSuccess(null);
+    const { error: reviewError } = await supabase.rpc('submit_trade_review', {
+      p_trade_offer_id: offerId,
+      p_rating: rating,
+      p_body: body,
+    });
+    if (reviewError) {
+      setError(reviewError.message);
+    } else {
+      setSuccess('Your exchange review was submitted.');
+      await loadTrades();
+    }
+    setActionLoading(null);
+  }
+
   async function messageTradePartner(offerId: string) {
     setActionLoading(offerId);
     setError(null);
@@ -330,6 +400,7 @@ export function TradesPage({ requestedListingId }: { requestedListingId?: string
             actionLoading={actionLoading}
             onRespond={respond}
             onConfirm={confirmExchange}
+            onReview={submitTradeReview}
             onMessage={messageTradePartner}
           />
           <TradeSection
@@ -339,12 +410,15 @@ export function TradesPage({ requestedListingId }: { requestedListingId?: string
             actionLoading={actionLoading}
             onRespond={respond}
             onConfirm={confirmExchange}
+            onReview={submitTradeReview}
             onMessage={messageTradePartner}
           />
           {recommendedListings.length > 0 && (
             <section>
               <h2 className="mb-1 text-lg font-semibold text-ink-900">Suggested barter matches</h2>
-              <p className="mb-3 text-xs text-ink-500">Matched to your active barter listings by category, era, and price range.</p>
+              <p className="mb-3 text-xs text-ink-500">
+                Matched by category, condition, estimated value, and categories/conditions from items you have saved.
+              </p>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {recommendedListings.map((listing) => (
                   <article key={listing.id} className="card overflow-hidden">
@@ -378,6 +452,7 @@ function TradeSection({
   actionLoading,
   onRespond,
   onConfirm,
+  onReview,
   onMessage,
 }: {
   title: string;
@@ -386,8 +461,11 @@ function TradeSection({
   actionLoading: string | null;
   onRespond: (offerId: string, action: 'accept' | 'reject' | 'cancel') => void;
   onConfirm: (offerId: string) => void;
+  onReview: (offerId: string, rating: number, body: string) => void;
   onMessage: (offerId: string) => void;
 }) {
+  const [reviewRatings, setReviewRatings] = useState<Record<string, number>>({});
+  const [reviewBodies, setReviewBodies] = useState<Record<string, string>>({});
   return (
     <section>
       <h2 className="mb-3 text-lg font-semibold text-ink-900">{title}</h2>
@@ -398,6 +476,8 @@ function TradeSection({
           {offers.map((offer) => {
             const isIncoming = offer.recipient_id === currentUserId;
             const myShipment = offer.trade_shipments?.find((shipment) => shipment.recipient_id === currentUserId);
+            const myReview = offer.trade_reviews?.find((review) => review.reviewer_id === currentUserId);
+            const partnerReview = offer.trade_reviews?.find((review) => review.reviewee_id === currentUserId);
             const canConfirm = ['ACCEPTED', 'SHIPPED_BY_PARTY_A', 'SHIPPED_BY_PARTY_B'].includes(offer.status)
               && myShipment?.status === 'PENDING';
             const isBusy = actionLoading === offer.id;
@@ -445,6 +525,61 @@ function TradeSection({
                 {['ACCEPTED', 'SHIPPED_BY_PARTY_A', 'SHIPPED_BY_PARTY_B'].includes(offer.status) && (
                   <div className="mt-3 rounded-lg border border-gold-200 bg-gold-50 p-3 text-xs text-gold-800">
                     Both items are reserved while this accepted exchange is in progress. Agree on a safe pickup or delivery with the other seller; each side must confirm receipt here to finish.
+                  </div>
+                )}
+                {offer.status === 'COMPLETED' && (
+                  <div className="mt-4 rounded-lg border border-ink-100 bg-ink-50 p-3">
+                    {myReview ? (
+                      <p className="text-xs text-sage-700">
+                        You rated your exchange partner {myReview.rating}/5.
+                      </p>
+                    ) : (
+                      <form
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          onReview(
+                            offer.id,
+                            reviewRatings[offer.id] || 5,
+                            reviewBodies[offer.id] || '',
+                          );
+                        }}
+                        className="space-y-2"
+                      >
+                        <label className="block text-xs font-medium text-ink-800">Rate your exchange partner</label>
+                        <div className="flex" role="group" aria-label="Exchange partner rating">
+                          {[1, 2, 3, 4, 5].map((rating) => (
+                            <button
+                              key={rating}
+                              type="button"
+                              onClick={() => setReviewRatings((current) => ({ ...current, [offer.id]: rating }))}
+                              aria-label={`${rating} stars`}
+                              className="p-0.5"
+                            >
+                              <Star className={`h-4 w-4 ${rating <= (reviewRatings[offer.id] || 5) ? 'fill-gold-500 text-gold-500' : 'text-ink-200'}`} />
+                            </button>
+                          ))}
+                        </div>
+                        <textarea
+                          value={reviewBodies[offer.id] || ''}
+                          onChange={(event) => setReviewBodies((current) => ({ ...current, [offer.id]: event.target.value }))}
+                          maxLength={2000}
+                          placeholder="Optional feedback about the exchange"
+                          className="input-field min-h-[64px] resize-y text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="btn-secondary text-xs"
+                        >
+                          {isBusy ? 'Submitting…' : 'Submit exchange review'}
+                        </button>
+                      </form>
+                    )}
+                    {partnerReview && (
+                      <p className="mt-2 text-xs text-ink-600">
+                        Your partner rated this exchange {partnerReview.rating}/5.
+                      </p>
+                    )}
                   </div>
                 )}
 

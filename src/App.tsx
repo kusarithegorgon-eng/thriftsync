@@ -12,6 +12,7 @@ import { AuthPage } from '@/pages/AuthPage';
 import { CartPage } from '@/pages/CartPage';
 import { CheckoutPage } from '@/pages/CheckoutPage';
 import { WishlistPage } from '@/pages/WishlistPage';
+import { RecentlyViewedPage } from '@/pages/RecentlyViewedPage';
 import { OrdersPage } from '@/pages/OrdersPage';
 import { TradesPage } from '@/pages/TradesPage';
 import { SellPage } from '@/pages/SellPage';
@@ -19,7 +20,6 @@ import { DashboardPage } from '@/pages/DashboardPage';
 import { CourierDeliveriesPage } from '@/pages/CourierDeliveriesPage';
 import { VouchersPage } from '@/pages/VouchersPage';
 import { ThriftCrawlPage } from '@/pages/ThriftCrawlPage';
-import { LockerNetworkPage } from '@/pages/LockerNetworkPage';
 import { AdminPage } from '@/pages/AdminPage';
 import { LegalPage } from '@/pages/LegalPage';
 import { ContactPage } from '@/pages/ContactPage';
@@ -53,6 +53,8 @@ function RouteRenderer() {
       return <CheckoutPage />;
     case 'wishlist':
       return <WishlistPage />;
+    case 'recently-viewed':
+      return <RecentlyViewedPage />;
     case 'orders':
       return <OrdersPage />;
     case 'trades':
@@ -73,8 +75,6 @@ function RouteRenderer() {
       return <MessagesPage listingId={route.listingId} conversationId={route.conversationId} />;
     case 'profile':
       return <ProfilePage profileId={route.id} />;
-    case 'lockers':
-      return <LockerNetworkPage />;
     case 'admin':
       return <AdminPage />;
     case 'legal':

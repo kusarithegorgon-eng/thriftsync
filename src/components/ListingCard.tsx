@@ -10,12 +10,37 @@ export function ListingCard({ listing }: { listing: ListingWithBoutique }) {
   const [currentBid, setCurrentBid] = useState<number | null>(null);
   const [bidCount, setBidCount] = useState(0);
   const [timeLeft, setTimeLeft] = useState('');
+  const [available, setAvailable] = useState(
+    listing.status === 'active' && listing.moderation_status === 'approved',
+  );
 
   const [dutchPrice, setDutchPrice] = useState<number | null>(null);
 
   const isAuction = listing.listing_type === 'auction';
   const isDutch = isAuction && listing.auction_mode === 'DUTCH';
   const auctionActive = isAuctionActive(listing);
+
+  useEffect(() => {
+    setAvailable(listing.status === 'active' && listing.moderation_status === 'approved');
+    const channel = supabase
+      .channel(`listing-availability-${listing.id}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'listings',
+        filter: `id=eq.${listing.id}`,
+      }, (payload) => {
+        const updated = payload.new as { status?: string; moderation_status?: string };
+        setAvailable(
+          updated.status === 'active' && updated.moderation_status === 'approved',
+        );
+      })
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [listing.id, listing.status, listing.moderation_status]);
 
   useEffect(() => {
     if (!isAuction || isDutch) return;
@@ -97,6 +122,8 @@ export function ListingCard({ listing }: { listing: ListingWithBoutique }) {
   const displayPrice = isDutch
     ? (dutchPrice ?? Number(listing.current_dutch_price ?? listing.auction_start_price))
     : isAuction ? (currentBid ?? Number(listing.price)) : Number(listing.price);
+
+  if (!available) return null;
 
   return (
     <div

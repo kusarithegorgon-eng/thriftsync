@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Gavel, Mail, Lock, User } from 'lucide-react';
+import { Gavel, Mail, Lock, User, Facebook } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
@@ -10,6 +10,7 @@ export function AuthPage() {
     user,
     passwordRecovery,
     signIn,
+    signInWithOAuth,
     signUp,
     requestPasswordReset,
     updatePassword,
@@ -101,6 +102,17 @@ export function AuthPage() {
     if (resendError) setError(resendError);
     else setNotice(`A new verification code was sent to ${email}.`);
     setLoading(false);
+  }
+
+  async function handleOAuthSignIn(provider: 'google' | 'facebook' | 'x') {
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    const { error: oauthError } = await signInWithOAuth(provider);
+    if (oauthError) {
+      setError(oauthError);
+      setLoading(false);
+    }
   }
 
   return (
@@ -288,6 +300,45 @@ export function AuthPage() {
               <p role="status" className="text-xs text-sage-700">{notice}</p>
             )}
           </form>
+
+          {!awaitingOtp && !passwordSetupRequired && (mode === 'signin' || mode === 'signup') && (
+            <div className="mt-5 space-y-3">
+              <div className="flex items-center gap-3 text-xs text-ink-400">
+                <span className="h-px flex-1 bg-ink-100" />
+                <span>or continue with</span>
+                <span className="h-px flex-1 bg-ink-100" />
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleOAuthSignIn('google')}
+                  className="btn-secondary inline-flex items-center justify-center gap-2 text-xs"
+                >
+                  <span aria-hidden="true" className="font-bold text-base text-blue-600">G</span>
+                  Google
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleOAuthSignIn('facebook')}
+                  className="btn-secondary inline-flex items-center justify-center gap-2 text-xs"
+                >
+                  <Facebook className="h-4 w-4 text-blue-700" />
+                  Facebook
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleOAuthSignIn('x')}
+                  className="btn-secondary inline-flex items-center justify-center gap-2 text-xs"
+                >
+                  <span aria-hidden="true" className="font-bold text-base text-ink-900">X</span>
+                  X
+                </button>
+              </div>
+            </div>
+          )}
 
           {!awaitingOtp && !passwordSetupRequired && mode === 'signin' && (
             <button

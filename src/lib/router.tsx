@@ -9,6 +9,7 @@ export type Route =
   | { name: 'dashboard' }
   | { name: 'courier-deliveries' }
   | { name: 'wishlist' }
+  | { name: 'recently-viewed' }
   | { name: 'cart' }
   | { name: 'checkout' }
   | { name: 'auth' }
@@ -19,7 +20,6 @@ export type Route =
   | { name: 'thrift-crawl' }
   | { name: 'messages'; listingId?: string; conversationId?: string }
   | { name: 'profile'; id: string }
-  | { name: 'lockers' }
   | { name: 'admin' }
   | { name: 'legal'; document: 'privacy' | 'terms' | 'cookies' };
 
@@ -66,6 +66,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       setRoute({ name: 'courier-deliveries' });
     } else if (parts[0] === 'wishlist') {
       setRoute({ name: 'wishlist' });
+    } else if (parts[0] === 'recently-viewed') {
+      setRoute({ name: 'recently-viewed' });
     } else if (parts[0] === 'cart') {
       setRoute({ name: 'cart' });
     } else if (parts[0] === 'checkout') {
@@ -90,8 +92,6 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       });
     } else if (parts[0] === 'profile' && parts[1]) {
       setRoute({ name: 'profile', id: parts[1] });
-    } else if (parts[0] === 'lockers') {
-      setRoute({ name: 'lockers' });
     } else if (parts[0] === 'admin') {
       setRoute({ name: 'admin' });
     } else if (parts[0] === 'privacy' || parts[0] === 'terms' || parts[0] === 'cookies') {

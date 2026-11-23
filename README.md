@@ -35,7 +35,18 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    [`delivery chat`](./supabase/migrations/20261121200000_add_delivery_chat.sql),
    [`delivery chat unread state`](./supabase/migrations/20261121210000_delivery_chat_unread_state.sql),
    [`courier delivery photo proof`](./supabase/migrations/20261121220000_delivery_photo_proof.sql),
-   and any later migrations in timestamp order in the Supabase SQL Editor.
+   [`locker fulfillment retirement`](./supabase/migrations/20261123080000_retire_locker_fulfillment.sql),
+   [`inventory recovery and order cancellation`](./supabase/migrations/20261123081500_inventory_recovery_and_order_cancellation.sql),
+   [`listing condition and photo completeness`](./supabase/migrations/20261123081501_require_listing_condition_disclosure.sql),
+   [`marketplace notifications and reminders`](./supabase/migrations/20261123081600_marketplace_notifications_and_reminders.sql),
+   [`automated proxy bidding`](./supabase/migrations/20261123081601_enable_proxy_auction_bidding.sql),
+   [`verified exchange reviews`](./supabase/migrations/20261123081602_trade_exchange_reviews.sql),
+   [`seller performance analytics`](./supabase/migrations/20261123081603_seller_performance_analytics.sql),
+   [`private recently viewed history`](./supabase/migrations/20261123081700_recently_viewed_listings.sql),
+   [`private seller identity verification`](./supabase/migrations/20261123081800_seller_identity_verification.sql),
+   [`QR-confirmed local pickup handoff`](./supabase/migrations/20261123081850_local_pickup_qr_confirmation.sql),
+   [`order transaction complaints`](./supabase/migrations/20261123081900_order_transaction_complaints.sql),
+   and any subsequent migrations in timestamp order in the Supabase SQL Editor.
 2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL` and
    `VITE_SUPABASE_ANON_KEY` from your Supabase project's API settings. The
    publishable/anon key is intended for frontend use; never put a service-role
@@ -53,6 +64,14 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    provider's build environment too, then rebuild/redeploy the frontend.
    Do not add it as a Supabase Edge Function secret; the secret key belongs
    there instead.
+   The signed-in account menu includes **Switch account**. Sign in once with
+   each account on the same browser to add it to the account list; its session
+   is remembered locally in browser storage so you can switch without
+   re-entering credentials. Use this only in a trusted browser profile, since
+   saved sessions remain usable by anyone with access to that profile. When
+   signing out of an account not yet saved for future switching, choose whether
+   to keep it on this device or sign out without saving. The switcher can remove
+   saved accounts from this device.
 3. In Supabase Dashboard, open Authentication settings and enable email
    confirmations. In the Confirm signup email template, include Supabase's
    `{{ .Token }}` value so users receive a one-time code (six digits by default;
@@ -60,6 +79,10 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    ID is separate from Supabase Auth and cannot verify accounts.
    Add the frontend origin to Supabase Auth's allowed redirect URLs so recovery
    links and driver invitations return to the app.
+   The auth page also supports Google, Facebook, and X OAuth. Enable each
+   provider in Supabase Auth, configure its client credentials and callback URL,
+   and allow the frontend origin as a redirect URL. The X button uses
+   Supabase's `x` provider (OAuth 2.0).
    Configure the Supabase **Invite user** email template to include its
    confirmation link; invited drivers use it to create their password.
 4. Deploy the `auction-ops` Edge Function in `supabase/functions/auction-ops`
@@ -197,9 +220,10 @@ To test seller-managed delivery in a development project:
 5. Confirm the seller sees the driver's name, tracking code, and private pickup
    code. Enter the pickup code in the courier workspace.
    After pickup, verify that the buyer can see the delivery code. At handoff,
-   the driver must take or choose a photo before confirming delivery; verify the
-   buyer and courier can view the saved proof afterward. The photo is private to
-   those participants.
+   the driver must capture a photo using the live camera preview before
+   confirming delivery; gallery uploads are not offered. Verify the buyer and
+   courier can view the saved proof afterward. The photo is private to those
+   participants.
 6. From the seller dashboard, pause the driver after the delivery is complete.
    Trying to pause a driver with an active delivery should be rejected.
 
@@ -207,8 +231,8 @@ The courier workflow is a manual, in-app process; it does not connect to a
 carrier, generate an airway bill, schedule a pickup, or provide live GPS
 tracking. COD confirmation records that the courier says cash was collected;
 it does not implement a seller wallet, escrow custody, cash remittance, or
-payout settlement. Existing boutique-pickup and locker handoff flows remain
-separate.
+payout settlement. Boutique pickup remains available as a separate fulfillment
+option.
 
 ### Live auctions, listing edits, and seller search
 
@@ -246,27 +270,53 @@ listings, and three completed demo orders. The five unsold listings appear in
 the marketplace; demo orders remain subject to the app's existing order access
 policies.
 
-### Demo the partner locker handoff
+### Marketplace integrity and seller tools
 
-Use a development/demo Supabase project and apply
-[`20261014000000_connect_locker_checkout_and_fulfillment.sql`](./supabase/migrations/20261014000000_connect_locker_checkout_and_fulfillment.sql)
-first. Create two separate ThriftSync accounts; create a boutique from
-**Start Selling** on the account that will handle seller fulfillment. In
-[`supabase/seed_demo_locker_flow.sql`](./supabase/seed_demo_locker_flow.sql),
-replace the two example email values at the top with those account emails, then
-run the script in the Supabase SQL Editor.
+Apply the inventory, listing-completeness, notification, proxy-bidding,
+exchange-review, and seller-analytics migrations listed above after the
+existing migrations. The notification migration schedules checkout and auction
+payment reminders with `pg_cron`; in-app notifications appear while the user is
+signed in.
 
-The script adds one clearly labeled demo order and a pending locker handoff to
-those accounts. Sign in as the order's buyer and open **My Orders** to see the locker
-address and demo PIN `482915` with a QR code. Sign in as the seller and open the
-seller dashboard. Scan the buyer's QR code to record drop-off, or enter the PIN
-manually as a fallback. Return to the buyer account; the order will be ready for
-locker pickup. Enter the same PIN in **My Orders** to confirm pickup and finish
-the status flow. Camera scanning requires a secure browser context (HTTPS or
-localhost). This is a UI workflow demo only: it does not charge a payment
-method or connect to physical locker hardware. The SQL seed is intentionally
-not a reset script; it will not reopen or overwrite the demo order after you
-progress it.
+New listings require a category, condition, defect disclosure, a seller
+attestation that photos show the current item, and front/back/flaw photo
+metadata. The attestation is a seller declaration; it does not technically
+verify that images are original or camera-captured. For eligible unshipped
+cash-on-delivery orders, either party can cancel and return the item to stock.
+Refunded items are restored only after the seller confirms physical receipt.
+
+English auctions accept a private maximum bid and automatically maintain the
+visible bid at the minimum level needed to lead; competing bidders cannot see
+another bidder's maximum. The **Seller Dashboard** shows completed sales,
+completion rate, listing inventory by status, popular sales categories, views,
+completed buyers, and wishlist saves. Users can also review the other
+participant after a completed barter exchange.
+
+To exercise cancellation and returns, proxy bidding, reminders, seller
+analytics, and exchange reviews, use test accounts in a development Supabase
+project after applying the migrations. Refund and return confirmation are
+separate actions; receiving a refund alone does not automatically restock an
+item.
+
+Signed-in buyers can revisit or clear their 50 most recently viewed listings.
+Related products are ranked using category, price, condition, era, popularity,
+and the buyer's wishlist/recent-view preferences. Couriers can scan the
+seller's pickup QR or buyer's delivery QR; both encode the existing private
+handoff code, and the courier must still explicitly confirm the handoff.
+
+Sellers can submit a government ID, passport, or driver's license from the
+seller dashboard. Documents are stored privately and accessible only to system
+administrators; an administrator can permanently delete a reviewed document
+without deleting the verification status. Buyers and sellers can submit
+order-specific complaints from their order history, and system administrators
+can review, resolve, or dismiss them. A complaint by itself does not cancel,
+refund, or otherwise change the order.
+
+Locker pickup has been retired because this project does not integrate with
+physical locker hardware. Apply
+[`20261123080000_retire_locker_fulfillment.sql`](./supabase/migrations/20261123080000_retire_locker_fulfillment.sql)
+after the earlier migrations to disable new locker handoffs while retaining
+existing database records and order history.
 
 ### Buyer trust and rewards
 
@@ -308,9 +358,7 @@ estimates rather than drawing a misleading straight line.
 **Get directions there** opens Google Maps for turn-by-turn routing to the first
 stop and shares your selected current coordinates with Google Maps. Your current
 location is not stored in a saved itinerary. The planner does not plan a seller's
-delivery route or change listing, order, or locker status. Locker pickup and
-order fulfillment are handled from checkout, the buyer's **My Orders**, and the
-seller dashboard instead.
+delivery route or change listing or order status.
 
 ### Trust, ratings, auctions, and messages
 

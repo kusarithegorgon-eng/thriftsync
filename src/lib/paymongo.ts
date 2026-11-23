@@ -4,8 +4,7 @@ export type PaymongoCreateInput = {
   items: { listing_id: string; amount: number; title?: string }[];
   shipping_address: string;
   voucher_code: string | null;
-  delivery_method: 'courier' | 'pickup' | 'locker';
-  locker_location_id: string | null;
+  delivery_method: 'courier' | 'pickup';
   payment_method: 'gcash' | 'all';
   success_url: string;
   cancel_url: string;

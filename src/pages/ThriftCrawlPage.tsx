@@ -381,7 +381,7 @@ export function ThriftCrawlPage() {
         <p className="text-sm font-medium text-sage-900">For buyers and sellers</p>
         <p className="mt-1 text-xs leading-relaxed text-sage-800">
           Buyers can plan visits to browse participating boutiques in person. Sellers can use the same planner to plan visits to other boutiques.
-          This is a trip planner only; it does not manage your own listings, customer orders, deliveries, or locker handoffs.
+          This is a trip planner only; it does not manage your own listings, customer orders, or deliveries.
           You can build a route without signing in, but you need to sign in to save it.
         </p>
       </div>

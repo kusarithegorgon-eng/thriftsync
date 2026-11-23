@@ -1,14 +1,29 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { supabase, type Profile } from './supabase';
+import {
+  getDeviceAccountRefreshToken,
+  getDeviceAccounts,
+  isDeviceAccountSavedForSwitching,
+  rememberDeviceAccount,
+  removeDeviceAccount,
+  type DeviceAccount,
+} from './accountSessions';
+import { supabase, supabaseAuthStorageKey, type Profile } from './supabase';
+
+const SAVED_ACCOUNT_SIGN_OUT_CHANNEL = 'thriftsync-saved-account-sign-out';
+const SAVED_ACCOUNT_SIGN_OUT_STORAGE_KEY = 'thriftsync.saved-account-sign-out';
 
 type AuthContextValue = {
   user: { id: string; email: string; courierSetupRequired: boolean } | null;
   profile: Profile | null;
+  deviceAccounts: DeviceAccount[];
   restrictionReason: string | null;
   loading: boolean;
   passwordRecovery: boolean;
   signUp: (email: string, password: string, displayName: string) => Promise<{ error: string | null; verificationRequired: boolean }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
+  signInWithOAuth: (provider: 'google' | 'facebook' | 'x') => Promise<{ error: string | null }>;
+  switchAccount: (userId: string) => Promise<{ error: string | null }>;
+  removeDeviceAccount: (userId: string) => void;
   requestPasswordReset: (email: string) => Promise<{ error: string | null }>;
   updatePassword: (password: string) => Promise<{ error: string | null }>;
   clearPasswordRecovery: () => void;
@@ -23,6 +38,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<{ id: string; email: string; courierSetupRequired: boolean } | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [deviceAccounts, setDeviceAccounts] = useState<DeviceAccount[]>(() => getDeviceAccounts());
   const [restrictionReason, setRestrictionReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
@@ -64,6 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!mounted) return;
       if (session?.user) {
+        rememberDeviceAccount(session);
+        setDeviceAccounts(getDeviceAccounts());
         setUser({
           id: session.user.id,
           email: session.user.email || '',
@@ -78,6 +96,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (async () => {
         if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
         if (session?.user) {
+          rememberDeviceAccount(session);
+          setDeviceAccounts(getDeviceAccounts());
           setUser({
             id: session.user.id,
             email: session.user.email || '',
@@ -102,6 +122,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mounted = false;
       listener.subscription.unsubscribe();
     };
+  }, []);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return undefined;
+    const channel = new BroadcastChannel(SAVED_ACCOUNT_SIGN_OUT_CHANNEL);
+    channel.onmessage = (event: MessageEvent) => {
+      if (event.data === 'signed-out') window.location.reload();
+    };
+    return () => channel.close();
+  }, []);
+
+  useEffect(() => {
+    function handleStorage(event: StorageEvent) {
+      if (event.key === SAVED_ACCOUNT_SIGN_OUT_STORAGE_KEY) window.location.reload();
+    }
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
   useEffect(() => {
@@ -144,9 +181,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signIn(email: string, password: string) {
+    const { data: currentSession } = await supabase.auth.getSession();
+    if (currentSession.session) rememberDeviceAccount(currentSession.session, true);
+
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) return { error: error.message };
     if (data.user) {
+      if (data.session) rememberDeviceAccount(data.session);
+      setDeviceAccounts(getDeviceAccounts());
       setUser({
         id: data.user.id,
         email: data.user.email || '',
@@ -155,6 +197,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await fetchProfile(data.user.id);
     }
     return { error: null };
+  }
+
+  async function signInWithOAuth(provider: 'google' | 'facebook' | 'x') {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: window.location.origin },
+    });
+    return { error: error?.message || null };
+  }
+
+  async function switchAccount(userId: string) {
+    if (userId === user?.id) return { error: null };
+    const { data: currentSession, error: currentSessionError } = await supabase.auth.getSession();
+    if (currentSessionError) return { error: currentSessionError.message };
+    if (currentSession.session) rememberDeviceAccount(currentSession.session, true);
+
+    const refreshToken = getDeviceAccountRefreshToken(userId);
+    if (!refreshToken) {
+      setDeviceAccounts(getDeviceAccounts());
+      return { error: 'This account is no longer saved on this device. Sign in again to add it.' };
+    }
+
+    const { data, error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
+    if (error) return { error: `Could not switch accounts: ${error.message}` };
+    if (!data.session?.user) return { error: 'Could not restore this account. Sign in again to add it.' };
+
+    rememberDeviceAccount(data.session);
+    setDeviceAccounts(getDeviceAccounts());
+    setUser({
+      id: data.session.user.id,
+      email: data.session.user.email || '',
+      courierSetupRequired: data.session.user.user_metadata?.courier_setup_required === true,
+    });
+    await fetchProfile(data.session.user.id);
+    return { error: null };
+  }
+
+  function forgetDeviceAccount(userId: string) {
+    removeDeviceAccount(userId);
+    setDeviceAccounts(getDeviceAccounts());
   }
 
   async function requestPasswordReset(email: string) {
@@ -184,7 +266,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signOut() {
-    await supabase.auth.signOut();
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) {
+      console.error('Could not check the current session before signing out:', sessionError);
+      return;
+    }
+
+    const shouldKeepAccount = session?.user.id
+      ? isDeviceAccountSavedForSwitching(session.user.id)
+        || window.confirm(
+          `Save ${session.user.email || 'this account'} in Switch Account on this device before signing out? Choose OK to save it, or Cancel to sign out without saving.`,
+        )
+      : false;
+
+    if (session?.user.id && shouldKeepAccount) {
+      if (!rememberDeviceAccount(session, true)) {
+        window.alert('This account could not be saved on this device, so you are still signed in.');
+        return;
+      }
+      try {
+        localStorage.removeItem(supabaseAuthStorageKey);
+        localStorage.removeItem(`${supabaseAuthStorageKey}-user`);
+      } catch (error) {
+        console.error('Could not clear the local session while preserving the saved account:', error);
+        window.alert('Could not safely sign out on this device. Please try again.');
+        return;
+      }
+
+      setUser(null);
+      setProfile(null);
+      setRestrictionReason(null);
+      setPasswordRecovery(false);
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const channel = new BroadcastChannel(SAVED_ACCOUNT_SIGN_OUT_CHANNEL);
+          channel.postMessage('signed-out');
+          channel.close();
+        } catch (error) {
+          console.error('Could not notify other tabs that this account signed out:', error);
+        }
+      }
+      try {
+        localStorage.setItem(SAVED_ACCOUNT_SIGN_OUT_STORAGE_KEY, crypto.randomUUID());
+      } catch (error) {
+        console.error('Could not notify other tabs that this account signed out:', error);
+      }
+      window.location.reload();
+      return;
+    }
+
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    if (error) {
+      console.error('Could not sign out:', error);
+      return;
+    }
+    if (session?.user.id) forgetDeviceAccount(session.user.id);
     setUser(null);
     setProfile(null);
     setRestrictionReason(null);
@@ -198,11 +334,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider value={{
       user,
       profile,
+      deviceAccounts,
       restrictionReason,
       loading,
       passwordRecovery,
       signUp,
       signIn,
+      signInWithOAuth,
+      switchAccount,
+      removeDeviceAccount: forgetDeviceAccount,
       requestPasswordReset,
       updatePassword,
       clearPasswordRecovery,

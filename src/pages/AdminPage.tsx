@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import {
   ShieldCheck, CheckCircle2, XCircle, Clock, Search, Package, CheckSquare,
   ChevronRight, AlertCircle, Store, RefreshCw, FileText, Users,
-  LayoutDashboard, History as HistoryIcon,
+  LayoutDashboard, History as HistoryIcon, BadgeCheck, MessageSquareWarning,
 } from 'lucide-react';
 import {
   supabase,
@@ -16,6 +16,8 @@ import {
 import { useAuth } from '@/lib/auth';
 import { useRouter } from '@/lib/router';
 import { formatPrice, formatTimeAgo, cn } from '@/lib/utils';
+import { SellerVerificationAdminPanel } from '@/components/SellerVerificationAdminPanel';
+import { TransactionComplaintsAdminPanel } from '@/components/TransactionComplaintsAdminPanel';
 
 type GeneralReportWithEvidence = GeneralReport & { evidence_urls: string[] };
 type AdminSummary = {
@@ -245,7 +247,7 @@ export function AdminPage() {
   const [accountMessage, setAccountMessage] = useState<{ text: string; success: boolean } | null>(null);
   const [accountStatusReason, setAccountStatusReason] = useState('');
   const [accountRestrictionExpiry, setAccountRestrictionExpiry] = useState('');
-  const [activeSection, setActiveSection] = useState<'overview' | 'listings' | 'reports' | 'accounts' | 'history'>('listings');
+  const [activeSection, setActiveSection] = useState<'overview' | 'listings' | 'reports' | 'accounts' | 'history' | 'seller-verification' | 'transaction-complaints'>('listings');
   const [adminSummary, setAdminSummary] = useState<AdminSummary | null>(null);
   const [adminSummaryLoading, setAdminSummaryLoading] = useState(false);
   const [adminSummaryError, setAdminSummaryError] = useState<string | null>(null);
@@ -254,6 +256,8 @@ export function AdminPage() {
   const [adminHistoryError, setAdminHistoryError] = useState<string | null>(null);
   const [adminHistoryWarning, setAdminHistoryWarning] = useState<string | null>(null);
   const [historySearch, setHistorySearch] = useState('');
+  const [sellerVerificationRefresh, setSellerVerificationRefresh] = useState(0);
+  const [transactionComplaintsRefresh, setTransactionComplaintsRefresh] = useState(0);
   const isSystemAdmin = profile?.role === 'admin';
   const hasModerationAccess = isSystemAdmin || profile?.role === 'moderator';
   const selectedListingId = selectedListing?.id;
@@ -977,6 +981,8 @@ export function AdminPage() {
             } else if (activeSection === 'accounts') void loadProfiles();
             else if (activeSection === 'overview') void loadAdminSummary();
             else if (activeSection === 'history') void loadAdminHistory();
+            else if (activeSection === 'seller-verification') setSellerVerificationRefresh((current) => current + 1);
+            else if (activeSection === 'transaction-complaints') setTransactionComplaintsRefresh((current) => current + 1);
           }}
           className="btn-secondary text-sm flex items-center gap-2"
         >
@@ -987,7 +993,7 @@ export function AdminPage() {
               ? 'reports'
               : activeSection === 'accounts'
                 ? 'accounts'
-                : activeSection === 'history' ? 'history' : 'overview'}
+                : activeSection === 'history' ? 'history' : activeSection === 'seller-verification' ? 'seller verification' : activeSection === 'transaction-complaints' ? 'transaction complaints' : 'overview'}
         </button>
       </div>
 
@@ -1038,6 +1044,34 @@ export function AdminPage() {
         </button>
         {isSystemAdmin && (
           <>
+            <button
+              type="button"
+              aria-pressed={activeSection === 'seller-verification'}
+              onClick={() => setActiveSection('seller-verification')}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors',
+                activeSection === 'seller-verification'
+                  ? 'border-terracotta-500 text-ink-900'
+                  : 'border-transparent text-ink-500 hover:text-ink-800',
+              )}
+            >
+              <BadgeCheck className="h-4 w-4" aria-hidden="true" />
+              Seller Verification
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeSection === 'transaction-complaints'}
+              onClick={() => setActiveSection('transaction-complaints')}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors',
+                activeSection === 'transaction-complaints'
+                  ? 'border-terracotta-500 text-ink-900'
+                  : 'border-transparent text-ink-500 hover:text-ink-800',
+              )}
+            >
+              <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
+              Transaction Complaints
+            </button>
             <button
               type="button"
               aria-pressed={activeSection === 'accounts'}
@@ -1934,6 +1968,13 @@ export function AdminPage() {
           </div>
         )}
       </section>}
+
+      {isSystemAdmin && activeSection === 'seller-verification' && (
+        <SellerVerificationAdminPanel refreshKey={sellerVerificationRefresh} />
+      )}
+      {isSystemAdmin && activeSection === 'transaction-complaints' && (
+        <TransactionComplaintsAdminPanel refreshKey={transactionComplaintsRefresh} />
+      )}
 
       {/* Reject modal */}
       {rejectModal && (

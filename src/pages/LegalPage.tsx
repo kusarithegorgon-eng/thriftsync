@@ -70,8 +70,9 @@ function PrivacyNotice() {
       <Section title="Information we handle">
         <ul className="list-disc pl-5 space-y-1">
           <li>Account details such as email address, display name, account ID, and seller/buyer role.</li>
-          <li>Store and product details, product photos, messages, reviews, bids, and wishlist activity.</li>
-          <li>Order details, delivery or pickup address details, voucher use, and trade or locker activity you submit.</li>
+          <li>Identity documents submitted voluntarily for seller identity verification and the resulting review status.</li>
+          <li>Store and product details, product photos, messages, reviews, bids, wishlist activity, and private recently viewed history.</li>
+          <li>Order details, delivery or pickup address details, voucher use, trade activity, and transaction complaints you submit.</li>
           <li>Location details, such as a boutique location or delivery coordinates, when you provide them.</li>
           <li>Basic technical and diagnostic information needed to operate and protect the service.</li>
           <li>Browser storage used to keep your Supabase sign-in session and remember your cart and voucher selection.</li>
@@ -89,6 +90,13 @@ function PrivacyNotice() {
           support, meet legal obligations, and resolve disputes. Location and contact details are used
           to support local pickup and delivery workflows. We do not use information for targeted
           advertising through this application.
+        </p>
+        <p className="mt-2">
+          Seller identity documents are used only for administrator review of a seller verification
+          request and marketplace trust and safety. They are stored in a private bucket, are not
+          shown on public profiles, and are accessible only to system administrators while stored.
+          After a decision, an administrator can permanently delete the document while keeping the
+          verification outcome. Review the current privacy contact details before submitting an ID.
         </p>
       </Section>
       <Section title="Sharing and service providers">

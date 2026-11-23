@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Gavel, Heart, BadgeCheck, Clock, MapPin, MessageCircle, Shield, Truck, Leaf, ChevronRight, AlertCircle, TrendingDown, Zap, ArrowLeftRight } from 'lucide-react';
+import { Gavel, Heart, BadgeCheck, MapPin, MessageCircle, Shield, Truck, Leaf, ChevronRight, AlertCircle, TrendingDown, Zap, ArrowLeftRight } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { useCart } from '@/lib/cart';
@@ -71,6 +71,14 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
       .from('listings')
       .update({ views: (listingData as Listing).views + 1 })
       .eq('id', listingId);
+    if (user?.id) {
+      const { error: historyError } = await supabase.rpc('record_recently_viewed_listing', {
+        p_listing_id: listingId,
+      });
+      if (historyError) {
+        setRecommendationError(`Could not save your recent-view history: ${historyError.message}`);
+      }
+    }
 
     const { data: boutiqueData } = await supabase
       .from('boutiques')
@@ -96,38 +104,80 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
       return;
     }
 
-    let wishlistPreferences: { category: string | null; era: string | null }[] = [];
+    let buyerPreferences: {
+      category: string | null;
+      era: string | null;
+      condition_grade: Listing['condition_grade'];
+      price: number;
+    }[] = [];
     if (user?.id) {
-      const { data: wishlist, error: wishlistError } = await supabase
+      const [{ data: wishlist, error: wishlistError }, { data: recentViews, error: recentViewsError }] = await Promise.all([
+        supabase
         .from('wishlists')
         .select('listing_id')
         .eq('user_id', user.id)
-        .limit(50);
+        .limit(50),
+        supabase
+          .from('recently_viewed_listings')
+          .select('listing_id')
+          .eq('user_id', user.id)
+          .order('viewed_at', { ascending: false })
+          .limit(50),
+      ]);
       if (wishlistError) {
         setRecommendationError(`Could not personalize suggestions: ${wishlistError.message}`);
-      } else if (wishlist?.length) {
-        const { data: savedListings, error: savedListingsError } = await supabase
+      }
+      if (recentViewsError) {
+        setRecommendationError(`Could not load recently viewed preferences: ${recentViewsError.message}`);
+      }
+      const preferenceIds = [...new Set([
+        ...(wishlist || []).map((item) => item.listing_id),
+        ...(recentViews || []).map((item) => item.listing_id),
+      ])];
+      if (preferenceIds.length > 0) {
+        const { data: preferenceListings, error: preferenceError } = await supabase
           .from('listings')
-          .select('category, era')
-          .in('id', wishlist.map((item) => item.listing_id));
-        if (savedListingsError) {
-          setRecommendationError(`Could not personalize suggestions: ${savedListingsError.message}`);
+          .select('category, era, condition_grade, price')
+          .in('id', preferenceIds);
+        if (preferenceError) {
+          setRecommendationError(`Could not load your product preferences: ${preferenceError.message}`);
         } else {
-          wishlistPreferences = savedListings || [];
+          buyerPreferences = preferenceListings || [];
         }
       }
     }
 
     const currentListing = listingData as Listing;
+    const conditionOrder: NonNullable<Listing['condition_grade']>[] = ['Mint', 'Excellent', 'Good', 'Fair', 'Distressed'];
     const ranked = ((candidates || []) as ListingWithBoutique[])
       .map((candidate) => {
         let score = 0;
-        if (currentListing.category && candidate.category === currentListing.category) score += 3;
-        if (currentListing.era && candidate.era === currentListing.era) score += 2;
-        wishlistPreferences.forEach((preference) => {
-          if (preference.category && candidate.category === preference.category) score += 4;
-          if (preference.era && candidate.era === preference.era) score += 2;
-        });
+        if (currentListing.category && candidate.category === currentListing.category) score += 4;
+        if (currentListing.era && candidate.era === currentListing.era) score += 1;
+        if (currentListing.condition_grade && candidate.condition_grade) {
+          const currentCondition = conditionOrder.indexOf(currentListing.condition_grade);
+          const candidateCondition = conditionOrder.indexOf(candidate.condition_grade);
+          const conditionDistance = Math.abs(currentCondition - candidateCondition);
+          score += conditionDistance === 0 ? 2 : conditionDistance === 1 ? 1 : 0;
+        }
+        if (currentListing.price > 0 && candidate.price > 0) {
+          const priceDifference = Math.abs(candidate.price - currentListing.price) / currentListing.price;
+          score += priceDifference <= 0.15 ? 3 : priceDifference <= 0.35 ? 2 : priceDifference <= 0.6 ? 1 : 0;
+        }
+        if (buyerPreferences.length > 0) {
+          const preferenceScore = buyerPreferences.reduce((sum, preference) => {
+            let matchScore = 0;
+            if (preference.category && candidate.category === preference.category) matchScore += 3;
+            if (preference.era && candidate.era === preference.era) matchScore += 1;
+            if (preference.condition_grade && candidate.condition_grade === preference.condition_grade) matchScore += 1;
+            if (preference.price > 0 && candidate.price > 0) {
+              const difference = Math.abs(candidate.price - preference.price) / preference.price;
+              if (difference <= 0.25) matchScore += 1;
+            }
+            return sum + matchScore;
+          }, 0);
+          score += preferenceScore / buyerPreferences.length;
+        }
         score += Math.min(candidate.views || 0, 1000) / 1000;
         return { candidate, score };
       })
@@ -135,7 +185,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
       .sort((a, b) => b.score - a.score)
       .slice(0, 4)
       .map((entry) => entry.candidate);
-    setPersonalizedRecommendations(wishlistPreferences.length > 0);
+    setPersonalizedRecommendations(buyerPreferences.length > 0);
     setRelatedListings(ranked);
 
     setLoading(false);
@@ -559,6 +609,12 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
               </span>
             )}
           </div>
+          {listing.defect_disclosure && (
+            <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <p className="text-xs font-semibold text-amber-900">Seller’s defect disclosure</p>
+              <p className="mt-1 whitespace-pre-wrap text-sm text-amber-900">{listing.defect_disclosure}</p>
+            </div>
+          )}
 
           {/* Price / Bid section */}
           <div className="card p-5 mb-5">
@@ -593,11 +649,6 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
                     )}>
                       {auctionActive ? timeLeft : 'Auction Ended'}
                     </p>
-                    {auctionActive && (
-                      <p className="text-[10px] text-ink-400 mt-0.5 flex items-center gap-1 justify-end">
-                        <Clock className="w-3 h-3" /> Soft-close enabled
-                      </p>
-                    )}
                   </div>
                 </div>
 
@@ -605,15 +656,18 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
                   <form onSubmit={handleBid} className="space-y-3">
                     <div>
                       <label className="text-xs text-ink-500 mb-1 block">
-                        Minimum bid: <span className="font-medium text-ink-900">{formatPriceDetailed(minNextBid)}</span>
+                        Your maximum bid <span className="font-medium text-ink-900">({formatPriceDetailed(minNextBid)} minimum)</span>
                       </label>
-                      <p className="text-[10px] text-ink-400 mb-2">{incrementLabel}</p>
+                      <p className="text-[10px] text-ink-400 mb-2">
+                        {incrementLabel} The system will raise your bid only as needed, up to your maximum.
+                      </p>
                       <div className="flex gap-2">
                         <div className="relative flex-1">
-                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400 text-sm">$</span>
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400 text-sm">₱</span>
                           <input
                             type="number"
                             step="0.01"
+                            min={minNextBid}
                             value={bidAmount}
                             onChange={(e) => setBidAmount(e.target.value)}
                             placeholder={minNextBid.toFixed(2)}
@@ -621,7 +675,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
                           />
                         </div>
                         <button type="submit" disabled={bidding} className="btn-terracotta px-6">
-                          {bidding ? 'Placing...' : 'Place Bid'}
+                          {bidding ? 'Saving...' : 'Set Maximum'}
                         </button>
                       </div>
                     </div>
@@ -632,7 +686,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
                     )}
                     {bidSuccess && (
                       <p className="text-xs text-sage-600 flex items-center gap-1">
-                        <BadgeCheck className="w-3 h-3" /> Bid placed successfully!
+                        <BadgeCheck className="w-3 h-3" /> Your maximum bid is active.
                       </p>
                     )}
                   </form>
@@ -852,7 +906,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
       {relatedListings.length > 0 && (
         <div className="mt-12">
           <h2 className="font-serif text-xl font-bold text-ink-900 mb-4">
-            {personalizedRecommendations ? 'Recommended for You' : 'You May Also Like'}
+            {personalizedRecommendations ? 'Similar & Recommended for You' : 'Similar Items You May Like'}
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
             {relatedListings.map((item) => <ListingCard key={item.id} listing={item} />)}

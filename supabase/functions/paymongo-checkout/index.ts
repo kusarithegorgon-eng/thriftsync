@@ -388,6 +388,9 @@ Deno.serve(async (req: Request) => {
       if (items.length < 1 || items.length > 50) {
         return jsonResponse(400, { error: "The cart is empty or invalid." });
       }
+      if (body.delivery_method !== "courier" && body.delivery_method !== "pickup") {
+        return jsonResponse(400, { error: "Choose courier delivery or boutique pickup." });
+      }
       const listingIds = items.map((item: { listing_id: string }) => item.listing_id);
       const { data: listings, error: listingError } = await userClient
         .from("listings")
@@ -421,7 +424,7 @@ Deno.serve(async (req: Request) => {
           })),
           p_voucher_code: body.voucher_code || null,
           p_delivery_method: body.delivery_method || "courier",
-          p_locker_location_id: body.locker_location_id || null,
+          p_locker_location_id: null,
         },
       );
       if (checkoutError) return jsonResponse(400, { error: checkoutError.message });
@@ -758,6 +761,9 @@ Deno.serve(async (req: Request) => {
       if (items.length < 1 || items.length > 50) {
         return jsonResponse(400, { error: "The cart is empty or invalid." });
       }
+      if (body.delivery_method && body.delivery_method !== "courier" && body.delivery_method !== "pickup") {
+        return jsonResponse(400, { error: "Choose courier delivery or boutique pickup." });
+      }
 
       const listingIds = items.map((item: { listing_id: string }) => item.listing_id);
       const { data: listings, error: listingError } = await userClient
@@ -816,7 +822,6 @@ Deno.serve(async (req: Request) => {
       }];
 
       const deliveryMethod = body.delivery_method || "courier";
-      const lockerLocationId = body.locker_location_id || null;
       const shippingAddress = String(body.shipping_address || "").slice(0, 2000);
       const successUrl = String(body.success_url || "");
       const cancelUrl = String(body.cancel_url || "");
@@ -829,7 +834,7 @@ Deno.serve(async (req: Request) => {
         shipping_address: shippingAddress,
         voucher_code: voucherCode,
         delivery_method: deliveryMethod,
-        locker_location_id: lockerLocationId,
+        locker_location_id: null,
       };
 
       const { data: localCheckout, error: localCheckoutError } = await adminClient

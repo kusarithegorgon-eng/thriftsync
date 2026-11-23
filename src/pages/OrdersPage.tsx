@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
-import { Package, Truck, CheckCircle, CheckCircle2, Clock, KeyRound, Star, Gavel, MessageCircle } from 'lucide-react';
+import { Package, Truck, CheckCircle, CheckCircle2, Clock, Star, Gavel, MessageCircle, XCircle } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { DeliveryChatDrawer } from '@/components/DeliveryChatDrawer';
 import { DeliveryProofImage } from '@/components/DeliveryProofImage';
+import { HandoffCodeQr } from '@/components/HandoffCodeQr';
+import { OrderComplaintAction } from '@/components/OrderComplaintAction';
+import { LocalPickupHandoffQr } from '@/components/LocalPickupHandoffQr';
 import {
   supabase,
   type Order,
   type Listing,
   type Boutique,
-  type LockerHandoff,
-  type LockerLocation,
   type DeliveryJobEvent,
 } from '@/lib/supabase';
 import { formatPrice, formatTimeAgo, cn } from '@/lib/utils';
@@ -40,12 +40,9 @@ export function OrdersPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [deliveryRealtimeWarning, setDeliveryRealtimeWarning] = useState<string | null>(null);
   const [deliveryRefresh, setDeliveryRefresh] = useState(0);
-  const [deliveryActionId, setDeliveryActionId] = useState<string | null>(null);
   const [deliveryErrors, setDeliveryErrors] = useState<Record<string, string>>({});
-  const [lockerPins, setLockerPins] = useState<Record<string, string>>({});
-  const [pinGeneratingOrderId, setPinGeneratingOrderId] = useState<string | null>(null);
-  const [lockerHandoffs, setLockerHandoffs] = useState<Record<string, LockerHandoff>>({});
-  const [lockerLocations, setLockerLocations] = useState<Record<string, LockerLocation>>({});
+  const [cancelActionId, setCancelActionId] = useState<string | null>(null);
+  const [cancelErrors, setCancelErrors] = useState<Record<string, string>>({});
   const [courierProgress, setCourierProgress] = useState<Record<string, BuyerCourierProgress>>({});
   const [reviewedOrderIds, setReviewedOrderIds] = useState<string[]>([]);
   const [reviewRatings, setReviewRatings] = useState<Record<string, { accuracy: number; communication: number; punctuality: number }>>({});
@@ -142,32 +139,6 @@ export function OrdersPage() {
         } else {
           setReviewedOrderIds((reviews || []).map((review) => review.order_id));
         }
-        const { data: handoffData, error: handoffError } = await supabase
-          .from('locker_handoffs')
-          .select('*')
-          .in('order_id', orderIds);
-        if (handoffError) {
-          setLoadError(`Could not load locker handoff details: ${handoffError.message}`);
-        }
-        const handoffMap: Record<string, LockerHandoff> = {};
-        (handoffData as LockerHandoff[] || []).forEach((handoff) => {
-          if (handoff.order_id) handoffMap[handoff.order_id] = handoff;
-        });
-        setLockerHandoffs(handoffMap);
-
-        const lockerIds = [...new Set(Object.values(handoffMap).map((handoff) => handoff.locker_location_id))];
-        if (lockerIds.length > 0) {
-          const { data: lockerData, error: lockerError } = await supabase
-            .from('locker_locations')
-            .select('*')
-            .in('id', lockerIds);
-          if (lockerError) {
-            setLoadError(`Could not load locker locations: ${lockerError.message}`);
-          }
-          const locationMap: Record<string, LockerLocation> = {};
-          (lockerData as LockerLocation[] || []).forEach((locker) => { locationMap[locker.id] = locker; });
-          setLockerLocations(locationMap);
-        }
       }
       setLoading(false);
     }
@@ -183,6 +154,12 @@ export function OrdersPage() {
         event: '*',
         schema: 'public',
         table: 'delivery_jobs',
+      }, () => { setDeliveryRefresh((current) => current + 1); })
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'orders',
+        filter: `buyer_id=eq.${user.id}`,
       }, () => { setDeliveryRefresh((current) => current + 1); })
       .subscribe((status) => {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -272,22 +249,30 @@ export function OrdersPage() {
     }
   }
 
-  async function confirmDelivery(orderId: string) {
-    setDeliveryActionId(orderId);
-    setDeliveryErrors((current) => ({ ...current, [orderId]: '' }));
+  async function cancelCashOnDeliveryOrder(order: OrderWithDetails) {
+    if (!window.confirm('Cancel this unshipped cash-on-delivery order and return the item to the seller’s inventory?')) {
+      return;
+    }
+
+    setCancelActionId(order.id);
+    setCancelErrors((current) => ({ ...current, [order.id]: '' }));
     try {
-      const { error } = await supabase.rpc('confirm_order_delivered', { p_order_id: orderId });
+      const { data, error } = await supabase.rpc('cancel_cash_on_delivery_order', {
+        p_order_id: order.id,
+      });
       if (error) throw error;
-      setOrders((current) => current.map((order) => order.id === orderId
-        ? { ...order, status: 'delivered' }
-        : order));
+      const result = Array.isArray(data) ? data[0] : data;
+      if (!result?.success) throw new Error(result?.message || 'Could not cancel this order.');
+      setOrders((current) => current.map((item) => item.id === order.id
+        ? { ...item, status: 'cancelled' }
+        : item));
     } catch (error) {
-      setDeliveryErrors((current) => ({
+      setCancelErrors((current) => ({
         ...current,
-        [orderId]: error instanceof Error ? error.message : 'Could not confirm delivery.',
+        [order.id]: error instanceof Error ? error.message : 'Could not cancel this order.',
       }));
     } finally {
-      setDeliveryActionId(null);
+      setCancelActionId(null);
     }
   }
 
@@ -320,81 +305,6 @@ export function OrdersPage() {
       }));
     } finally {
       setReviewSubmittingId(null);
-    }
-  }
-
-  async function confirmLockerPickup(orderId: string) {
-    const pin = lockerPins[orderId]?.trim();
-    if (!pin || !/^\d{6}$/.test(pin)) {
-      setDeliveryErrors((current) => ({ ...current, [orderId]: 'Enter the 6-digit PIN shown for this order.' }));
-      return;
-    }
-    setDeliveryActionId(orderId);
-    setDeliveryErrors((current) => ({ ...current, [orderId]: '' }));
-    try {
-      const { data, error } = await supabase.rpc('confirm_order_locker_pickup', {
-        p_order_id: orderId,
-        p_pin_code: pin,
-      });
-      if (error) throw error;
-      const result = data?.[0];
-      if (!result?.success) throw new Error(result?.message || 'Could not confirm locker pickup.');
-      setOrders((current) => current.map((order) => order.id === orderId
-        ? { ...order, status: 'delivered' }
-        : order));
-      setLockerHandoffs((current) => ({
-        ...current,
-        [orderId]: { ...current[orderId], status: 'PICKED_UP', picked_up_at: new Date().toISOString() },
-      }));
-      setLockerPins((current) => ({ ...current, [orderId]: '' }));
-    } catch (error) {
-      setDeliveryErrors((current) => ({
-        ...current,
-        [orderId]: error instanceof Error ? error.message : 'Could not confirm locker pickup.',
-      }));
-    } finally {
-      setDeliveryActionId(null);
-    }
-  }
-
-  async function regenerateLockerPin(order: OrderWithDetails) {
-    if (!order.locker_location_id || order.status !== 'escrow_held') return;
-    if (!user) return;
-    const lockerLocationId = order.locker_location_id;
-    const userId = user.id;
-    setPinGeneratingOrderId(order.id);
-    setDeliveryErrors((current) => ({ ...current, [order.id]: '' }));
-    try {
-      const { data, error } = await supabase.rpc('generate_handoff_pin', {
-        p_locker_location_id: lockerLocationId,
-        p_order_id: order.id,
-      });
-      if (error) throw error;
-      const result = data?.[0];
-      if (!result) throw new Error('Could not generate a new locker PIN.');
-      setLockerHandoffs((current) => ({
-        ...current,
-        [order.id]: {
-          id: result.handoff_id,
-          locker_location_id: lockerLocationId,
-          order_id: order.id,
-          user_id: userId,
-          pin_code: result.pin_code,
-          status: 'PENDING',
-          drop_off_window_start: new Date().toISOString(),
-          drop_off_window_end: result.expires_at,
-          dropped_off_at: null,
-          picked_up_at: null,
-          created_at: new Date().toISOString(),
-        },
-      }));
-    } catch (error) {
-      setDeliveryErrors((current) => ({
-        ...current,
-        [order.id]: error instanceof Error ? error.message : 'Could not generate a new locker PIN.',
-      }));
-    } finally {
-      setPinGeneratingOrderId(null);
     }
   }
 
@@ -446,15 +356,7 @@ export function OrdersPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          {orders.map((order) => {
-            const handoff = lockerHandoffs[order.id];
-            const handoffWindowExpired = !!handoff
-              && ['PENDING', 'DROPPED_OFF'].includes(handoff.status)
-              && !!handoff.drop_off_window_end
-              && new Date(handoff.drop_off_window_end) <= new Date();
-            const pendingPinExpired = handoff?.status === 'PENDING'
-              && handoffWindowExpired;
-            return (
+          {orders.map((order) => (
             <div key={order.id} className="card p-4">
               <div className="flex gap-4">
                 <div className="w-16 h-20 rounded-lg overflow-hidden bg-ink-100 shrink-0">
@@ -487,7 +389,7 @@ export function OrdersPage() {
                         <Gavel className="h-3.5 w-3.5" /> You won this auction
                       </p>
                       <p className="mt-1 text-xs text-sage-700">
-                        Your order is ready. Message the seller to arrange delivery or pickup; shipping and locker updates will appear here.
+                        Your order is ready. Message the seller to arrange delivery or pickup; shipping updates will appear here.
                       </p>
                       <button
                         type="button"
@@ -535,6 +437,28 @@ export function OrdersPage() {
                       Pay {formatPrice(Number(order.amount))} directly to {order.delivery_method === 'courier' ? 'the assigned courier' : 'the seller or courier'} when you receive the item. No online payment was collected.
                     </p>
                   )}
+                  {order.status === 'escrow_held' && order.payment_method === 'cash_on_delivery' && (
+                    <div className="mt-3">
+                      {cancelErrors[order.id] && (
+                        <p role="alert" className="mb-2 text-xs text-terracotta-600">{cancelErrors[order.id]}</p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void cancelCashOnDeliveryOrder(order)}
+                        disabled={cancelActionId === order.id}
+                        className="inline-flex items-center gap-1.5 text-xs text-terracotta-700 hover:text-terracotta-900"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        {cancelActionId === order.id ? 'Cancelling…' : 'Cancel unshipped order'}
+                      </button>
+                    </div>
+                  )}
+                  {order.inventory_returned_at && (
+                    <p className="mt-2 text-xs text-sage-700">
+                      The seller confirmed receipt of the returned item on {new Date(order.inventory_returned_at).toLocaleDateString()}.
+                    </p>
+                  )}
+                  <OrderComplaintAction orderId={order.id} />
                   {order.delivery_method === 'courier' && (
                     <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3">
                       <p className="text-xs font-semibold text-sky-900">
@@ -546,10 +470,13 @@ export function OrdersPage() {
                         </p>
                       )}
                       {courierProgress[order.id]?.delivery_code && (
-                        <p className="mt-2 text-xs text-sky-900">
-                          When your parcel arrives, share this code with the courier to confirm handoff:
-                          <span className="ml-1 font-mono font-bold tracking-wider">{courierProgress[order.id].delivery_code}</span>
-                        </p>
+                        <div className="mt-2 text-xs text-sky-900">
+                          <p>
+                            When your parcel arrives, share this code with the courier to confirm handoff:
+                            <span className="ml-1 font-mono font-bold tracking-wider">{courierProgress[order.id].delivery_code}</span>
+                          </p>
+                          <HandoffCodeQr code={courierProgress[order.id].delivery_code ?? ''} label="Buyer delivery code" />
+                        </div>
                       )}
                       {order.status === 'shipped' && !courierProgress[order.id]?.delivery_code && (
                         <p className="mt-1 text-xs text-sky-800">The courier has your parcel. Your delivery code will appear here when the delivery is underway.</p>
@@ -575,67 +502,10 @@ export function OrdersPage() {
                       )}
                     </div>
                   )}
-                  {order.delivery_method === 'locker' && (
-                    <div className="mt-3 rounded-lg bg-ink-50 p-3">
-                      <p className="text-xs font-medium text-ink-800">
-                        Locker: {lockerLocations[order.locker_location_id || '']?.partner_name || 'Partner locker'}
-                      </p>
-                      {lockerLocations[order.locker_location_id || '']?.address && (
-                        <p className="text-xs text-ink-500">
-                          {lockerLocations[order.locker_location_id || ''].address}, {lockerLocations[order.locker_location_id || ''].city_municipality}
-                        </p>
-                      )}
-                      {handoff && ['PENDING', 'DROPPED_OFF'].includes(handoff.status) && !handoffWindowExpired && (
-                        <p className="mt-2 text-xs text-ink-600">
-                          Give this PIN to the seller for drop-off, then use it to confirm pickup:
-                          <span className="ml-1 font-mono font-bold tracking-wider text-ink-900">{handoff.pin_code}</span>
-                        </p>
-                      )}
-                      {handoff?.status === 'PENDING' && !handoffWindowExpired && (
-                        <div className="mt-3 flex items-center gap-3">
-                          <QRCodeSVG
-                            value={JSON.stringify({
-                              type: 'thrift-locker-dropoff',
-                              orderId: order.id,
-                              pin: handoff.pin_code,
-                            })}
-                            size={112}
-                            level="M"
-                            title="Locker drop-off QR code"
-                          />
-                          <p className="max-w-xs text-xs text-ink-500">
-                            Show this code to the seller to record the locker drop-off. Keep it private; it can authorize the seller’s drop-off step.
-                          </p>
-                        </div>
-                      )}
-                      {handoff?.drop_off_window_end && ['PENDING', 'DROPPED_OFF'].includes(handoff.status) && !handoffWindowExpired && (
-                        <p className="mt-1 text-[10px] text-ink-400">
-                          PIN expires {new Date(handoff.drop_off_window_end).toLocaleString()}
-                        </p>
-                      )}
-                      {handoff?.status === 'PENDING' && !pendingPinExpired && (
-                        <p className="mt-1 text-xs text-gold-700">Waiting for the seller to drop off the item.</p>
-                      )}
-                      {handoff?.status === 'DROPPED_OFF' && !handoffWindowExpired && (
-                        <p className="mt-1 text-xs text-sage-700">Your item is ready for pickup.</p>
-                      )}
-                      {(handoff?.status === 'EXPIRED' || pendingPinExpired) && order.status === 'escrow_held' && (
-                        <div className="mt-2">
-                          <p className="text-xs text-terracotta-600 mb-2">The drop-off PIN expired before the seller recorded the deposit.</p>
-                          <button
-                            type="button"
-                            onClick={() => void regenerateLockerPin(order)}
-                            disabled={pinGeneratingOrderId === order.id}
-                            className="btn-secondary text-xs"
-                          >
-                            {pinGeneratingOrderId === order.id ? 'Generating…' : 'Generate a new PIN'}
-                          </button>
-                        </div>
-                      )}
-                      {(handoff?.status === 'EXPIRED' || handoffWindowExpired) && order.status === 'shipped' && (
-                        <p className="mt-2 text-xs text-terracotta-600">The pickup window expired. Contact the seller to arrange retrieval or a new pickup.</p>
-                      )}
-                    </div>
+                  {order.delivery_method === 'locker' && !['completed', 'refunded'].includes(order.status) && (
+                    <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+                      This order uses a retired pickup method. Contact the seller to arrange courier delivery or local pickup.
+                    </p>
                   )}
                 </div>
                 <div className="text-right shrink-0">
@@ -652,58 +522,14 @@ export function OrdersPage() {
                 <div className="flex-1 h-px bg-ink-200" />
                 <StatusStep icon={<Clock className="w-3.5 h-3.5" />} label="Escrow" active={['escrow_held', 'shipped', 'delivered', 'completed'].includes(order.status)} />
                 <div className="flex-1 h-px bg-ink-200" />
-                <StatusStep icon={<Truck className="w-3.5 h-3.5" />} label={order.delivery_method === 'locker' ? 'At locker' : order.delivery_method === 'courier' ? 'Courier' : 'Shipped'} active={['shipped', 'delivered', 'completed'].includes(order.status)} />
+                <StatusStep icon={<Truck className="w-3.5 h-3.5" />} label={order.delivery_method === 'courier' ? 'Courier' : 'Shipped'} active={['shipped', 'delivered', 'completed'].includes(order.status)} />
                 <div className="flex-1 h-px bg-ink-200" />
-                <StatusStep icon={<CheckCircle className="w-3.5 h-3.5" />} label={order.delivery_method === 'locker' ? 'Picked up' : 'Delivered'} active={['delivered', 'completed'].includes(order.status)} />
+                <StatusStep icon={<CheckCircle className="w-3.5 h-3.5" />} label="Delivered" active={['delivered', 'completed'].includes(order.status)} />
               </div>
-              {order.status === 'shipped' && order.delivery_method === 'locker' && (
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void confirmLockerPickup(order.id);
-                  }}
-                  className="mt-3 flex flex-col items-end gap-2"
-                >
-                  {deliveryErrors[order.id] && (
-                    <p role="alert" className="text-xs text-terracotta-600">{deliveryErrors[order.id]}</p>
-                  )}
-                  <div className="flex gap-2">
-                    <input
-                      value={lockerPins[order.id] || ''}
-                      onChange={(event) => setLockerPins((current) => ({ ...current, [order.id]: event.target.value.replace(/\D/g, '').slice(0, 6) }))}
-                      placeholder="6-digit PIN"
-                      aria-label="Locker pickup PIN"
-                      inputMode="numeric"
-                      pattern="[0-9]{6}"
-                      maxLength={6}
-                      required
-                      className="input-field w-32 text-sm font-mono"
-                    />
-                    <button
-                      type="submit"
-                      disabled={deliveryActionId === order.id}
-                      className="btn-primary inline-flex items-center gap-2 text-sm"
-                    >
-                      <KeyRound className="w-4 h-4" />
-                      {deliveryActionId === order.id ? 'Confirming…' : 'Confirm locker pickup'}
-                    </button>
-                  </div>
-                </form>
-              )}
-              {order.status === 'shipped' && order.delivery_method !== 'locker' && order.delivery_method !== 'courier' && (
-                <div className="mt-3 flex flex-col items-end gap-2">
-                  {deliveryErrors[order.id] && (
-                    <p role="alert" className="text-xs text-terracotta-600">{deliveryErrors[order.id]}</p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void confirmDelivery(order.id)}
-                    disabled={deliveryActionId === order.id}
-                    className="btn-primary inline-flex items-center gap-2 text-sm"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    {deliveryActionId === order.id ? 'Confirming…' : 'Confirm delivery'}
-                  </button>
+              {order.status === 'shipped' && order.delivery_method === 'pickup' && (
+                <div className="mt-3">
+                  <p className="text-xs text-sky-800">Confirm the in-person handoff with the seller by showing the one-time QR code below.</p>
+                  <LocalPickupHandoffQr orderId={order.id} />
                 </div>
               )}
               {['delivered', 'completed'].includes(order.status) && (
@@ -727,7 +553,7 @@ export function OrdersPage() {
                       {([
                         ['accuracy', 'Item accuracy & authenticity'],
                         ['communication', 'Communication speed'],
-                        ['punctuality', 'Locker drop-off punctuality'],
+                        ['punctuality', 'Fulfillment punctuality'],
                       ] as const).map(([key, label]) => (
                         <div key={key} className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs text-ink-600">{label}</span>
@@ -765,8 +591,7 @@ export function OrdersPage() {
                 </div>
               )}
             </div>
-          );
-          })}
+          ))}
         </div>
       )}
     </div>
@@ -777,6 +602,7 @@ function OrderStatusBadge({ status, paymentMethod }: { status: string; paymentMe
   const config: Record<string, { label: string; className: string }> = {
     pending_payment: { label: 'Payment Required', className: 'bg-amber-50 text-amber-800 border border-amber-200' },
     payment_expired: { label: 'Payment Expired', className: 'bg-ink-100 text-ink-600 border border-ink-200' },
+    cancelled: { label: 'Cancelled', className: 'bg-ink-100 text-ink-600 border border-ink-200' },
     escrow_held: paymentMethod === 'cash_on_delivery'
       ? { label: 'Pay on receipt', className: 'bg-blue-50 text-blue-700 border border-blue-200' }
       : { label: 'In Escrow', className: 'bg-gold-50 text-gold-700 border border-gold-200' },

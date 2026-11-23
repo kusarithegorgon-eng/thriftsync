@@ -500,33 +500,3 @@ export function formatDistance(km: number): string {
   if (km < 1) return `${Math.round(km * 1000)} m`;
   return `${km.toFixed(1)} km`;
 }
-
-// ============================================================
-// LOCKER UTILITIES
-// ============================================================
-
-export function generatePin(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
-
-export function getTodayHours(operatingHours: Record<string, string>): string {
-  const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  const today = days[new Date().getDay()];
-  return operatingHours[today] || 'Closed today';
-}
-
-export function isLockerOpenNow(operatingHours: Record<string, string>): boolean {
-  const hours = getTodayHours(operatingHours);
-  if (hours === 'closed' || hours === 'Closed today') return false;
-
-  const match = hours.match(/(\d+):(\d+)-(\d+):(\d+)/);
-  if (!match) return false;
-
-  const [, openH, openM, closeH, closeM] = match;
-  const now = new Date();
-  const currentMin = now.getHours() * 60 + now.getMinutes();
-  const openMin = parseInt(openH) * 60 + parseInt(openM);
-  const closeMin = parseInt(closeH) * 60 + parseInt(closeM);
-
-  return currentMin >= openMin && currentMin <= closeMin;
-}

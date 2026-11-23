@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MapPin, Star, Package, Shield, Clock, Pencil } from 'lucide-react';
+import { MapPin, Star, Package, Shield, Clock, Pencil, BadgeCheck } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { supabase, type Boutique, type Listing, type Review, type SellerReview } from '@/lib/supabase';
@@ -129,8 +129,13 @@ export function BoutiquePage({ slug }: { slug: string }) {
             <div className="flex flex-wrap items-center gap-3 mt-2 text-sm">
               <span className="flex items-center gap-1 text-gold-600 font-medium">
                 <Star className="w-4 h-4 fill-gold-500 text-gold-500" />
-                {Number(boutique.seller_rating_avg).toFixed(1)} ({boutique.seller_rating_count} verified)
+                {Number(boutique.seller_rating_avg).toFixed(1)} ({boutique.seller_rating_count} reviews)
               </span>
+              {boutique.seller_identity_verified && (
+                <span className="inline-flex items-center gap-1 text-sage-700">
+                  <BadgeCheck className="h-4 w-4" /> Identity verified
+                </span>
+              )}
               {boutique.location && (
                 <span className="flex items-center gap-1 text-ink-500">
                   <MapPin className="w-4 h-4" />{boutique.location}
@@ -201,7 +206,7 @@ export function BoutiquePage({ slug }: { slug: string }) {
             <div className="grid gap-3 sm:grid-cols-3">
               <RatingBreakdown label="Item accuracy" value={ratingAverage('accuracy_rating')} />
               <RatingBreakdown label="Communication speed" value={ratingAverage('communication_rating')} />
-              <RatingBreakdown label="Locker drop-off punctuality" value={ratingAverage('punctuality_rating')} />
+              <RatingBreakdown label="Fulfillment punctuality" value={ratingAverage('punctuality_rating')} />
             </div>
           </section>
         )}

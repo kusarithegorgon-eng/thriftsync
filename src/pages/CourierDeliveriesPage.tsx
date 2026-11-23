@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Camera, CheckCircle2, Clock, KeyRound, MapPin, Package, Truck } from 'lucide-react';
 import { DeliveryChat } from '@/components/DeliveryChat';
 import { DeliveryProofImage } from '@/components/DeliveryProofImage';
+import { HandoffQrScanner } from '@/components/HandoffQrScanner';
 import { useAuth } from '@/lib/auth';
 import { useRouter } from '@/lib/router';
 import { supabase, type DeliveryJob, type DeliveryJobEvent } from '@/lib/supabase';
@@ -22,6 +23,7 @@ type CourierJob = Pick<DeliveryJob, 'id' | 'order_id' | 'status' | 'tracking_cod
 };
 type ActionResult = { success: boolean; message: string };
 type RpcResponse = { data: unknown; error: { message: string } | null };
+type HandoffScanTarget = { jobId: string; kind: 'pickup' | 'delivery' };
 
 const EVENT_LABELS: Record<DeliveryJobEvent['event_type'], string> = {
   assigned: 'Courier assigned',
@@ -53,6 +55,7 @@ export function CourierDeliveriesPage() {
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
   const [pickupCodes, setPickupCodes] = useState<Record<string, string>>({});
   const [deliveryCodes, setDeliveryCodes] = useState<Record<string, string>>({});
+  const [handoffScanTarget, setHandoffScanTarget] = useState<HandoffScanTarget | null>(null);
   const [deliveryProofs, setDeliveryProofs] = useState<Record<string, File | undefined>>({});
   const [cashCollected, setCashCollected] = useState<Record<string, boolean>>({});
   const [cameraJobId, setCameraJobId] = useState<string | null>(null);
@@ -203,6 +206,25 @@ export function CourierDeliveriesPage() {
   function closeCamera() {
     stopCamera();
     setCameraJobId(null);
+  }
+
+  function handleHandoffQrScan(value: string) {
+    const target = handoffScanTarget;
+    if (!target) return;
+    const code = value.trim().toUpperCase();
+    if (!/^[A-F0-9]{12}$/.test(code)) {
+      setActionErrors((current) => ({ ...current, [target.jobId]: 'This QR code is not a valid ThriftSync handoff code.' }));
+      setHandoffScanTarget(null);
+      return;
+    }
+
+    if (target.kind === 'pickup') {
+      setPickupCodes((current) => ({ ...current, [target.jobId]: code }));
+    } else {
+      setDeliveryCodes((current) => ({ ...current, [target.jobId]: code }));
+    }
+    setActionErrors((current) => ({ ...current, [target.jobId]: '' }));
+    setHandoffScanTarget(null);
   }
 
   async function captureDeliveryProof(jobId: string) {
@@ -414,6 +436,16 @@ export function CourierDeliveriesPage() {
                     required
                     className="input-field min-w-0 flex-1 font-mono text-sm uppercase"
                   />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeCamera();
+                      setHandoffScanTarget({ jobId: job.id, kind: 'pickup' });
+                    }}
+                    className="btn-secondary inline-flex items-center justify-center gap-2 text-sm"
+                  >
+                    <Camera className="h-4 w-4" /> Scan QR
+                  </button>
                   <button type="submit" disabled={actionLoadingId === job.id} className="btn-primary inline-flex items-center justify-center gap-2 text-sm">
                     <KeyRound className="h-4 w-4" />
                     {actionLoadingId === job.id ? 'Verifying…' : 'Confirm parcel pickup'}
@@ -442,6 +474,7 @@ export function CourierDeliveriesPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        setHandoffScanTarget(null);
                         setCameraError('');
                         setCameraJobId(job.id);
                       }}
@@ -471,6 +504,16 @@ export function CourierDeliveriesPage() {
                       required
                       className="input-field min-w-0 flex-1 font-mono text-sm uppercase"
                     />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeCamera();
+                        setHandoffScanTarget({ jobId: job.id, kind: 'delivery' });
+                      }}
+                      className="btn-secondary inline-flex items-center justify-center gap-2 text-sm"
+                    >
+                      <Camera className="h-4 w-4" /> Scan QR
+                    </button>
                     <button
                       type="submit"
                       disabled={actionLoadingId === job.id || !deliveryProofs[job.id]}
@@ -561,6 +604,12 @@ export function CourierDeliveriesPage() {
             </button>
           </div>
         </div>
+      )}
+      {handoffScanTarget && (
+        <HandoffQrScanner
+          onScan={handleHandoffQrScan}
+          onClose={() => setHandoffScanTarget(null)}
+        />
       )}
     </main>
   );

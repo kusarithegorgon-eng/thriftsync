@@ -3,7 +3,6 @@ import { ArrowRight, Gavel, BadgeCheck, Shield, Truck, Sparkles, TrendingUp } fr
 import { useRouter } from '@/lib/router';
 import { supabase, type ListingWithBoutique, type Boutique } from '@/lib/supabase';
 import { ListingCard, ListingCardSkeleton } from '@/components/ListingCard';
-import { formatPrice } from '@/lib/utils';
 
 export function HomePage() {
   const { navigate } = useRouter();
@@ -116,7 +115,7 @@ export function HomePage() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <TrustBadge icon={<Shield className="w-5 h-5" />} title="Escrow Protected" desc="Funds held until delivery" />
           <TrustBadge icon={<BadgeCheck className="w-5 h-5" />} title="Authenticity Verified" desc="COA on luxury pieces" />
-          <TrustBadge icon={<Gavel className="w-5 h-5" />} title="Live Auctions" desc="Anti-snipe soft-close" />
+          <TrustBadge icon={<Gavel className="w-5 h-5" />} title="Live Auctions" desc="Automatic bids up to your limit" />
           <TrustBadge icon={<Truck className="w-5 h-5" />} title="Tracked Shipping" desc="Carbon offset included" />
         </div>
       </section>

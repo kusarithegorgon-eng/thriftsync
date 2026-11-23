@@ -150,6 +150,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const [listingEra, setListingEra] = useState('');
   const [listingCategory, setListingCategory] = useState('');
   const [listingCondition, setListingCondition] = useState('');
+  const [defectDisclosure, setDefectDisclosure] = useState('');
+  const [photoAttested, setPhotoAttested] = useState(false);
   const [listingMaterial, setListingMaterial] = useState('');
   const [listingType, setListingType] = useState<'fixed' | 'auction'>('fixed');
   const [barterEnabled, setBarterEnabled] = useState(false);
@@ -241,6 +243,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
         setListingEra(listing.era || '');
         setListingCategory(listing.category || '');
         setListingCondition(listing.condition_grade || '');
+        setDefectDisclosure(listing.defect_disclosure || '');
+        setPhotoAttested(!!listing.seller_photo_attested_at);
         setListingMaterial(listing.material || '');
         setListingType(listing.listing_type);
         setBarterEnabled(listing.barter_enabled);
@@ -438,6 +442,26 @@ export function SellPage({ listingId }: { listingId?: string }) {
       setSubmitting(false);
       return;
     }
+    if (!listingCategory) {
+      setError('Choose a product category.');
+      setSubmitting(false);
+      return;
+    }
+    if (!listingCondition) {
+      setError('Choose a product condition.');
+      setSubmitting(false);
+      return;
+    }
+    if (defectDisclosure.trim().length < 5 || defectDisclosure.trim().length > 2000) {
+      setError('Describe known defects or enter “No known defects.”');
+      setSubmitting(false);
+      return;
+    }
+    if (!photoAttested) {
+      setError('Confirm that the photos show this specific item and are not stock images.');
+      setSubmitting(false);
+      return;
+    }
     if (isEditingListing && canEditImageMetadata && images.length === 0) {
       setError('Keep at least one product photo.');
       setSubmitting(false);
@@ -505,6 +529,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
       era: listingEra || null,
       category: listingCategory || null,
       condition_grade: listingCondition || null,
+      defect_disclosure: defectDisclosure.trim(),
+      seller_photo_attested_at: new Date().toISOString(),
       material: listingMaterial || null,
       images: imageUrls,
       image_metadata: imageMeta,
@@ -586,6 +612,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
               setListingEra('');
               setListingCategory('');
               setListingCondition('');
+              setDefectDisclosure('');
+              setPhotoAttested(false);
               setListingMaterial('');
               setListingType('fixed');
               setAuctionMode('ENGLISH');
@@ -866,6 +894,16 @@ export function SellPage({ listingId }: { listingId?: string }) {
               </p>
             </div>
             )}
+            <label className="flex items-start gap-2 rounded-lg border border-ink-100 bg-ink-50 p-3 text-xs text-ink-700">
+              <input
+                type="checkbox"
+                checked={photoAttested}
+                onChange={(event) => setPhotoAttested(event.target.checked)}
+                required
+                className="mt-0.5"
+              />
+              <span>I confirm these are current photos of this specific item, not stock or unrelated downloaded images.</span>
+            </label>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -959,8 +997,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
                 </select>
               </div>
               <div>
-                <label className="text-xs font-medium text-ink-700 mb-1.5 block">Category</label>
-                <select value={listingCategory} onChange={(e) => setListingCategory(e.target.value)} className="input-field">
+                <label className="text-xs font-medium text-ink-700 mb-1.5 block">Category *</label>
+                <select value={listingCategory} onChange={(e) => setListingCategory(e.target.value)} className="input-field" required>
                   <option value="">Select category...</option>
                   {['Apparel', 'Footwear', 'Accessories', 'Jewelry', 'Furniture', 'Home Decor', 'Electronics'].map((cat) => <option key={cat} value={cat}>{cat}</option>)}
                 </select>
@@ -968,8 +1006,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-medium text-ink-700 mb-1.5 block">Condition</label>
-                <select value={listingCondition} onChange={(e) => setListingCondition(e.target.value)} className="input-field">
+                <label className="text-xs font-medium text-ink-700 mb-1.5 block">Condition *</label>
+                <select value={listingCondition} onChange={(e) => setListingCondition(e.target.value)} className="input-field" required>
                   <option value="">Select condition...</option>
                   {['Mint', 'Excellent', 'Good', 'Fair', 'Distressed'].map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
@@ -978,6 +1016,21 @@ export function SellPage({ listingId }: { listingId?: string }) {
                 <label className="text-xs font-medium text-ink-700 mb-1.5 block">Material</label>
                 <input type="text" value={listingMaterial} onChange={(e) => setListingMaterial(e.target.value)} className="input-field" placeholder="e.g. Silk, Leather" />
               </div>
+            </div>
+            <div>
+              <label className="text-xs font-medium text-ink-700 mb-1.5 block">Defect disclosure *</label>
+              <textarea
+                value={defectDisclosure}
+                onChange={(event) => setDefectDisclosure(event.target.value)}
+                maxLength={2000}
+                minLength={5}
+                required
+                className="input-field min-h-[72px] resize-y"
+                placeholder="Describe stains, wear, repairs, or damage. If none are known, write “No known defects.”"
+              />
+              <p className="mt-1 text-[10px] text-ink-400">
+                This disclosure must match the flaw/damage photo. State “No known defects” if you found none.
+              </p>
             </div>
 
             {error && <p className="text-sm text-terracotta-600">{error}</p>}

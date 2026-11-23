@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { TrendingUp, Package, DollarSign, Eye, Gavel, Plus, ArrowRight, Clock, Truck, Share2, KeyRound, ArrowLeftRight, Store, Pencil, Star, Camera } from 'lucide-react';
+import { TrendingUp, Package, DollarSign, Eye, Gavel, Plus, ArrowRight, Clock, Truck, Share2, ArrowLeftRight, Store, Pencil, Star, RotateCcw, XCircle } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { supabase, type Listing, type Boutique, type Order, type Profile, type DeliveryJobEvent } from '@/lib/supabase';
 import { formatPrice, formatTimeAgo, cn } from '@/lib/utils';
 import { SellerLiveAuctionBiddersModal } from '@/components/SellerLiveAuctionBiddersModal';
 import { SellerProfileEditor } from '@/components/SellerProfileEditor';
-import { LockerQrScanner } from '@/components/LockerQrScanner';
+import { HandoffCodeQr } from '@/components/HandoffCodeQr';
+import { SellerVerificationPanel } from '@/components/SellerVerificationPanel';
+import { OrderComplaintAction } from '@/components/OrderComplaintAction';
+import { SellerLocalPickupConfirmation } from '@/components/SellerLocalPickupConfirmation';
 
 const SELLER_ORDER_PAGE_SIZE = 10;
 
@@ -34,6 +37,15 @@ type SellerManagedCourier = {
   is_active: boolean;
   created_at: string;
 };
+type SellerAnalytics = {
+  completed_sales: number;
+  order_count: number;
+  completed_order_count: number;
+  completion_rate: number;
+  category_sales: { category: string; completed_orders: number; completed_sales: number }[];
+  inventory_status: { status: string; count: number }[];
+  buyer_engagement: { total_views: number; unique_buyers: number; wishlist_saves: number };
+};
 
 export function DashboardPage() {
   const { navigate } = useRouter();
@@ -47,17 +59,15 @@ export function DashboardPage() {
   const [orderLoading, setOrderLoading] = useState(false);
   const [orderLoadError, setOrderLoadError] = useState<string | null>(null);
   const [gmvTotal, setGmvTotal] = useState(0);
+  const [sellerAnalytics, setSellerAnalytics] = useState<SellerAnalytics | null>(null);
   const [salesSummaryError, setSalesSummaryError] = useState<string | null>(null);
   const [reviewedBuyerOrderIds, setReviewedBuyerOrderIds] = useState<string[]>([]);
   const [buyerReviewRatings, setBuyerReviewRatings] = useState<Record<string, number>>({});
   const [buyerReviewBodies, setBuyerReviewBodies] = useState<Record<string, string>>({});
   const [buyerReviewErrors, setBuyerReviewErrors] = useState<Record<string, string>>({});
   const [buyerReviewSubmittingId, setBuyerReviewSubmittingId] = useState<string | null>(null);
-  const [lockerQrScannerOpen, setLockerQrScannerOpen] = useState(false);
-  const [lockerQrMessage, setLockerQrMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [trackingNumbers, setTrackingNumbers] = useState<Record<string, string>>({});
-  const [lockerPins, setLockerPins] = useState<Record<string, string>>({});
   const [orderActionLoading, setOrderActionLoading] = useState<string | null>(null);
   const [orderActionErrors, setOrderActionErrors] = useState<Record<string, string>>({});
   const [courierPickupInfos, setCourierPickupInfos] = useState<Record<string, SellerCourierPickupInfo>>({});
@@ -156,9 +166,15 @@ export function DashboardPage() {
           setModerationUpdates({});
         }
 
-        const { data: summary, error: summaryError } = await supabase.rpc('seller_dashboard_summary');
-        if (summaryError) setSalesSummaryError(`Could not load sales totals: ${summaryError.message}`);
-        else setGmvTotal(Number(summary?.[0]?.gross_sales || 0));
+        const { data: analyticsData, error: summaryError } = await supabase.rpc('seller_dashboard_analytics');
+        if (summaryError) {
+          setSalesSummaryError(`Could not load seller analytics: ${summaryError.message}`);
+          setSellerAnalytics(null);
+        } else {
+          const analytics = analyticsData as SellerAnalytics;
+          setSellerAnalytics(analytics);
+          setGmvTotal(Number(analytics.completed_sales || 0));
+        }
       }
 
       setLoading(false);
@@ -383,31 +399,54 @@ export function DashboardPage() {
     }
   }
 
-  async function markLockerOrderDroppedOff(order: SellerOrder) {
-    const pin = lockerPins[order.id]?.trim();
-    if (!pin || !/^\d{6}$/.test(pin)) {
-      setOrderActionErrors((current) => ({ ...current, [order.id]: 'Enter the buyer’s 6-digit locker PIN.' }));
-      return;
-    }
-
+  async function cancelCashOnDeliveryOrder(order: SellerOrder) {
+    if (!window.confirm('Cancel this unshipped cash-on-delivery order and return the item to inventory?')) return;
     setOrderActionLoading(order.id);
     setOrderActionErrors((current) => ({ ...current, [order.id]: '' }));
     try {
-      const { data, error } = await supabase.rpc('mark_order_locker_dropped_off', {
+      const { data, error } = await supabase.rpc('cancel_cash_on_delivery_order', {
         p_order_id: order.id,
-        p_pin_code: pin,
       });
       if (error) throw error;
-      const result = data?.[0];
-      if (!result?.success) throw new Error(result?.message || 'Could not record locker drop-off.');
+      const result = Array.isArray(data) ? data[0] : data;
+      if (!result?.success) throw new Error(result?.message || 'Could not cancel this order.');
       setOrders((current) => current.map((item) => item.id === order.id
-        ? { ...item, status: 'shipped' }
+        ? { ...item, status: 'cancelled' }
         : item));
-      setLockerPins((current) => ({ ...current, [order.id]: '' }));
+      setListings((current) => current.map((listing) => listing.id === order.listing_id
+        ? { ...listing, status: listing.moderation_status === 'approved' ? 'active' : 'draft' }
+        : listing));
     } catch (error) {
       setOrderActionErrors((current) => ({
         ...current,
-        [order.id]: error instanceof Error ? error.message : 'Could not record locker drop-off.',
+        [order.id]: error instanceof Error ? error.message : 'Could not cancel this order.',
+      }));
+    } finally {
+      setOrderActionLoading(null);
+    }
+  }
+
+  async function confirmOrderReturnReceived(order: SellerOrder) {
+    if (!window.confirm('Confirm that the refunded item has physically been returned and is ready to be assessed?')) return;
+    setOrderActionLoading(order.id);
+    setOrderActionErrors((current) => ({ ...current, [order.id]: '' }));
+    try {
+      const { data, error } = await supabase.rpc('confirm_order_return_received', {
+        p_order_id: order.id,
+      });
+      if (error) throw error;
+      const result = Array.isArray(data) ? data[0] : data;
+      if (!result?.success) throw new Error(result?.message || 'Could not record this return.');
+      setOrders((current) => current.map((item) => item.id === order.id
+        ? { ...item, inventory_returned_at: new Date().toISOString(), inventory_returned_by: user?.id || null }
+        : item));
+      setListings((current) => current.map((listing) => listing.id === order.listing_id
+        ? { ...listing, status: result.listing_status }
+        : listing));
+    } catch (error) {
+      setOrderActionErrors((current) => ({
+        ...current,
+        [order.id]: error instanceof Error ? error.message : 'Could not record this return.',
       }));
     } finally {
       setOrderActionLoading(null);
@@ -434,52 +473,6 @@ export function DashboardPage() {
       setBuyerReviewSubmittingId(null);
     }
   }
-
-  const handleLockerQrScan = useCallback(async (value: string) => {
-    setLockerQrMessage(null);
-    let payload: unknown;
-    try {
-      payload = JSON.parse(value);
-    } catch {
-      setLockerQrMessage('That QR code is not a ThriftSync locker drop-off code.');
-      setLockerQrScannerOpen(false);
-      return;
-    }
-    if (!payload || typeof payload !== 'object') {
-      setLockerQrMessage('That QR code is not a ThriftSync locker drop-off code.');
-      setLockerQrScannerOpen(false);
-      return;
-    }
-    const code = payload as Record<string, unknown>;
-    if (
-      code.type !== 'thrift-locker-dropoff'
-      || typeof code.orderId !== 'string'
-      || typeof code.pin !== 'string'
-      || !/^\d{6}$/.test(code.pin)
-    ) {
-      setLockerQrMessage('That QR code is incomplete or invalid.');
-      setLockerQrScannerOpen(false);
-      return;
-    }
-
-    try {
-      const { data, error } = await supabase.rpc('mark_order_locker_dropped_off', {
-        p_order_id: code.orderId,
-        p_pin_code: code.pin,
-      });
-      if (error) throw error;
-      const result = data?.[0];
-      if (!result?.success) throw new Error(result?.message || 'Could not confirm locker drop-off.');
-      setOrders((current) => current.map((order) => order.id === code.orderId
-        ? { ...order, status: 'shipped' }
-        : order));
-      setLockerQrMessage(result.message || 'Locker drop-off confirmed.');
-    } catch (error) {
-      setLockerQrMessage(error instanceof Error ? error.message : 'Could not confirm locker drop-off.');
-    } finally {
-      setLockerQrScannerOpen(false);
-    }
-  }, []);
 
   async function toggleBarterAvailability(listing: Listing) {
     setBarterUpdatingId(listing.id);
@@ -569,10 +562,9 @@ export function DashboardPage() {
   }
 
   const activeListings = listings.filter((l) => l.status === 'active');
-  const soldListings = listings.filter((l) => l.status === 'sold' || l.status === 'exchanged');
   const totalViews = listings.reduce((sum, l) => sum + (l.views || 0), 0);
   const gmv = gmvTotal;
-  const conversionRate = totalViews > 0 ? ((soldListings.length / totalViews) * 100).toFixed(1) : '0';
+  const completionRate = Number(sellerAnalytics?.completion_rate || 0).toFixed(1);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 animate-fade-in">
@@ -596,12 +588,57 @@ export function DashboardPage() {
         </div>
       </div>
 
+      <SellerVerificationPanel boutiqueId={boutique.id} verified={boutique.seller_identity_verified} />
+
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatCard icon={<DollarSign className="w-5 h-5" />} label="GMV" value={formatPrice(gmv)} color="sage" />
+        <StatCard icon={<DollarSign className="w-5 h-5" />} label="Completed Sales" value={formatPrice(gmv)} color="sage" />
         <StatCard icon={<Package className="w-5 h-5" />} label="Active Listings" value={String(activeListings.length)} color="ink" />
         <StatCard icon={<Eye className="w-5 h-5" />} label="Total Views" value={String(totalViews)} color="gold" />
-        <StatCard icon={<TrendingUp className="w-5 h-5" />} label="Conversion Rate" value={`${conversionRate}%`} color="terracotta" />
+        <StatCard icon={<TrendingUp className="w-5 h-5" />} label="Completion Rate" value={`${completionRate}%`} color="terracotta" />
+      </div>
+
+      <div className="mb-6 grid gap-4 lg:grid-cols-3">
+        <section className="card p-4">
+          <h2 className="text-sm font-medium text-ink-900">Popular categories</h2>
+          <p className="mb-3 mt-1 text-[10px] text-ink-500">Completed sales by listing category</p>
+          {sellerAnalytics?.category_sales.length ? (
+            <ul className="space-y-2">
+              {sellerAnalytics.category_sales.map((category) => (
+                <li key={category.category} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate text-ink-700">{category.category} · {category.completed_orders} orders</span>
+                  <span className="shrink-0 font-medium text-ink-900">{formatPrice(category.completed_sales)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-xs text-ink-500">Completed sales will appear here.</p>}
+        </section>
+        <section className="card p-4">
+          <h2 className="text-sm font-medium text-ink-900">Inventory status</h2>
+          <p className="mb-3 mt-1 text-[10px] text-ink-500">Current listing counts</p>
+          {sellerAnalytics?.inventory_status.length ? (
+            <ul className="space-y-2">
+              {sellerAnalytics.inventory_status.map((entry) => (
+                <li key={entry.status} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="capitalize text-ink-700">{entry.status.replace(/_/g, ' ')}</span>
+                  <span className="font-medium text-ink-900">{entry.count}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-xs text-ink-500">No listings yet.</p>}
+        </section>
+        <section className="card p-4">
+          <h2 className="text-sm font-medium text-ink-900">Buyer engagement</h2>
+          <p className="mb-3 mt-1 text-[10px] text-ink-500">All-time activity across your listings</p>
+          <dl className="space-y-2 text-xs">
+            <div className="flex justify-between gap-2"><dt className="text-ink-700">Product views</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.total_views ?? totalViews}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-ink-700">Completed buyers</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.unique_buyers ?? 0}</dd></div>
+            <div className="flex justify-between gap-2"><dt className="text-ink-700">Wishlist saves</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.wishlist_saves ?? 0}</dd></div>
+            <div className="mt-2 border-t border-ink-100 pt-2 text-ink-500">
+              {sellerAnalytics?.completed_order_count ?? 0} completed of {sellerAnalytics?.order_count ?? 0} orders
+            </div>
+          </dl>
+        </section>
       </div>
 
       <div className="grid lg:grid-cols-3 gap-6">
@@ -780,20 +817,10 @@ export function DashboardPage() {
                   className="input-field w-auto py-1.5 text-xs"
                 >
                   <option value="all">All statuses</option>
-                  {['pending_payment', 'payment_expired', 'escrow_held', 'shipped', 'delivered', 'completed', 'disputed', 'refunded'].map((status) => (
+                  {['pending_payment', 'payment_expired', 'escrow_held', 'shipped', 'delivered', 'completed', 'disputed', 'refunded', 'cancelled'].map((status) => (
                     <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLockerQrMessage(null);
-                    setLockerQrScannerOpen(true);
-                  }}
-                  className="btn-secondary inline-flex items-center gap-1 px-2 py-1.5 text-xs"
-                >
-                  <Camera className="h-3.5 w-3.5" /> Scan QR
-                </button>
               </div>
             </div>
             {boutique && (
@@ -882,7 +909,6 @@ export function DashboardPage() {
             {orderLoadError && <p role="alert" className="border-b border-terracotta-100 bg-terracotta-50 p-3 text-xs text-terracotta-700">{orderLoadError}</p>}
             {courierInfoError && <p role="alert" className="border-b border-terracotta-100 bg-terracotta-50 p-3 text-xs text-terracotta-700">{courierInfoError}</p>}
             {salesSummaryError && <p role="alert" className="border-b border-terracotta-100 bg-terracotta-50 p-3 text-xs text-terracotta-700">{salesSummaryError}</p>}
-            {lockerQrMessage && <p role="status" className="border-b border-sage-100 bg-sage-50 p-3 text-xs text-sage-700">{lockerQrMessage}</p>}
             <div className="divide-y divide-ink-100">
               {orderLoading ? (
                 <div className="p-6 text-center text-xs text-ink-500">Loading transactions…</div>
@@ -920,44 +946,54 @@ export function DashboardPage() {
                       <p className="mt-1 text-[10px] font-medium text-blue-700">
                         {order.delivery_method === 'courier'
                           ? `The assigned courier collects ${formatPrice(Number(order.amount))} from the buyer.`
-                          : `Collect ${formatPrice(Number(order.amount))} when the buyer receives the item.`}
+                          : order.pickup_cash_collected_at
+                            ? `Cash collection recorded ${new Date(order.pickup_cash_collected_at).toLocaleString()}.`
+                            : `Collect ${formatPrice(Number(order.amount))} when the buyer receives the item.`}
                       </p>
                     )}
-                    <p className="text-xs text-ink-400">{formatTimeAgo(order.created_at)}</p>
-                    {order.status === 'escrow_held' && order.delivery_method === 'locker' && (
-                      <form
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void markLockerOrderDroppedOff(order);
-                        }}
-                        className="mt-3 space-y-2"
-                      >
-                        <p className="text-xs text-ink-500">Enter the buyer’s PIN or scan their QR code after placing the item in the selected locker.</p>
-                        <div className="flex gap-2">
-                          <input
-                            value={lockerPins[order.id] || ''}
-                            onChange={(event) => setLockerPins((current) => ({ ...current, [order.id]: event.target.value.replace(/\D/g, '').slice(0, 6) }))}
-                            placeholder="6-digit PIN"
-                            aria-label="Buyer locker handoff PIN"
-                            inputMode="numeric"
-                            pattern="[0-9]{6}"
-                            maxLength={6}
-                            required
-                            className="input-field min-w-0 flex-1 text-xs font-mono"
-                          />
-                          <button
-                            type="submit"
-                            disabled={orderActionLoading === order.id}
-                            className="btn-secondary shrink-0 px-2 text-xs inline-flex items-center gap-1"
-                          >
-                            <KeyRound className="w-3.5 h-3.5" />
-                            {orderActionLoading === order.id ? 'Saving…' : 'Confirm drop-off'}
-                          </button>
-                        </div>
+                    {order.status === 'escrow_held' && order.payment_method === 'cash_on_delivery' && (
+                      <div className="mt-2">
                         {orderActionErrors[order.id] && (
-                          <p role="alert" className="text-xs text-terracotta-600">{orderActionErrors[order.id]}</p>
+                          <p role="alert" className="mb-1 text-xs text-terracotta-600">{orderActionErrors[order.id]}</p>
                         )}
-                      </form>
+                        <button
+                          type="button"
+                          onClick={() => void cancelCashOnDeliveryOrder(order)}
+                          disabled={orderActionLoading === order.id}
+                          className="inline-flex items-center gap-1 text-xs text-terracotta-700 hover:text-terracotta-900"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          {orderActionLoading === order.id ? 'Cancelling…' : 'Cancel unshipped order'}
+                        </button>
+                      </div>
+                    )}
+                    {order.status === 'refunded' && !order.inventory_returned_at && (
+                      <div className="mt-2">
+                        {orderActionErrors[order.id] && (
+                          <p role="alert" className="mb-1 text-xs text-terracotta-600">{orderActionErrors[order.id]}</p>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void confirmOrderReturnReceived(order)}
+                          disabled={orderActionLoading === order.id}
+                          className="inline-flex items-center gap-1 text-xs text-sage-700 hover:text-sage-900"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {orderActionLoading === order.id ? 'Recording…' : 'Confirm item returned'}
+                        </button>
+                      </div>
+                    )}
+                    {order.inventory_returned_at && (
+                      <p className="mt-1 text-[10px] text-sage-700">
+                        Returned {new Date(order.inventory_returned_at).toLocaleDateString()} · listing {order.listing_id.slice(0, 8)}
+                      </p>
+                    )}
+                    <OrderComplaintAction orderId={order.id} />
+                    <p className="text-xs text-ink-400">{formatTimeAgo(order.created_at)}</p>
+                    {order.delivery_method === 'locker' && !['completed', 'refunded'].includes(order.status) && (
+                      <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+                        This order uses a retired pickup method. Contact the buyer to arrange courier delivery or local pickup.
+                      </p>
                     )}
                     {order.delivery_method === 'courier' && (
                       <div className="mt-3 rounded-lg border border-sage-200 bg-sage-50 p-3">
@@ -1041,13 +1077,14 @@ export function DashboardPage() {
                               Give the courier this pickup code in person when handing over the parcel:
                               <span className="ml-1 font-mono font-bold tracking-wider">{courierPickupInfos[order.id].pickup_code}</span>
                             </p>
+                            <HandoffCodeQr code={courierPickupInfos[order.id].pickup_code} label="Seller pickup code" />
                           </div>
                         ) : order.status === 'escrow_held' && !courierDeliveryProgress[order.id] ? (
                           <p className="mt-2 text-xs text-sage-800">Waiting for you to assign one of your active drivers.</p>
                         ) : null}
                       </div>
                     )}
-                    {order.status === 'escrow_held' && order.delivery_method !== 'locker' && order.delivery_method !== 'courier' && (
+                    {order.status === 'escrow_held' && order.delivery_method === 'pickup' && (
                       <form
                         onSubmit={(event) => {
                           event.preventDefault();
@@ -1078,6 +1115,16 @@ export function DashboardPage() {
                           <p role="alert" className="text-xs text-terracotta-600">{orderActionErrors[order.id]}</p>
                         )}
                       </form>
+                    )}
+                    {order.status === 'shipped' && order.delivery_method === 'pickup' && (
+                      <SellerLocalPickupConfirmation
+                        orderId={order.id}
+                        paymentMethod={order.payment_method}
+                        amount={order.amount}
+                        onConfirmed={() => setOrders((current) => current.map((item) => item.id === order.id
+                          ? { ...item, status: 'delivered' }
+                          : item))}
+                      />
                     )}
                     {order.status === 'completed' && (
                       <div className="mt-3 border-t border-ink-100 pt-3">
@@ -1186,9 +1233,6 @@ export function DashboardPage() {
           listingTitle={selectedAuction.title}
           onClose={() => setSelectedAuction(null)}
         />
-      )}
-      {lockerQrScannerOpen && (
-        <LockerQrScanner onScan={handleLockerQrScan} onClose={() => setLockerQrScannerOpen(false)} />
       )}
     </div>
   );

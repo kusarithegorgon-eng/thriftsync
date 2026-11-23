@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Gavel, Search, Heart, ShoppingBag, Menu, X, Store, User, LayoutDashboard, Package, Tag, MapPin, Lock, ShieldCheck, MessageCircle, Bell, ArrowLeftRight, Truck } from 'lucide-react';
+import { Gavel, Search, Heart, ShoppingBag, Menu, X, Store, User, LayoutDashboard, Package, Tag, MapPin, ShieldCheck, MessageCircle, Bell, ArrowLeftRight, Truck, History } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { useCart } from '@/lib/cart';
-import { supabase, type AuctionWinnerNotification, type TradeNotification } from '@/lib/supabase';
+import { supabase, type AuctionWinnerNotification, type MarketplaceNotification, type TradeNotification } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 
-type AppNotification = (AuctionWinnerNotification & { source: 'auction' }) | (TradeNotification & { source: 'trade' });
+type AppNotification =
+  | (AuctionWinnerNotification & { source: 'auction' })
+  | (TradeNotification & { source: 'trade' })
+  | (MarketplaceNotification & { source: 'marketplace' });
 
 export function Header() {
   const { route, navigate } = useRouter();
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, deviceAccounts, switchAccount, removeDeviceAccount, signOut } = useAuth();
   const { itemCount } = useCart();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -19,6 +22,9 @@ export function Header() {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [notificationMenuOpen, setNotificationMenuOpen] = useState(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
+  const [accountSwitcherOpen, setAccountSwitcherOpen] = useState(false);
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
+  const [accountSwitchError, setAccountSwitchError] = useState<string | null>(null);
 
   useEffect(() => {
     const userId = user?.id;
@@ -29,7 +35,7 @@ export function Header() {
     }
 
     async function loadNotifications() {
-      const [auctionResult, tradeResult] = await Promise.all([
+      const [auctionResult, tradeResult, marketplaceResult] = await Promise.all([
         supabase
           .from('auction_winner_notifications')
           .select('*')
@@ -42,10 +48,16 @@ export function Header() {
           .eq('recipient_id', userId)
           .order('created_at', { ascending: false })
           .limit(20),
+        supabase
+          .from('marketplace_notifications')
+          .select('*')
+          .eq('recipient_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(20),
       ]);
 
-      if (auctionResult.error || tradeResult.error) {
-        const error = auctionResult.error || tradeResult.error;
+      if (auctionResult.error || tradeResult.error || marketplaceResult.error) {
+        const error = auctionResult.error || tradeResult.error || marketplaceResult.error;
         setNotificationError('Could not load notifications.');
         console.error('Notification load error:', error);
         return;
@@ -56,14 +68,28 @@ export function Header() {
         .map((notification) => ({ ...notification, source: 'auction' as const }));
       const tradeNotifications = ((tradeResult.data as TradeNotification[]) || [])
         .map((notification) => ({ ...notification, source: 'trade' as const }));
-      setNotifications([...auctionNotifications, ...tradeNotifications]
+      const marketplaceNotifications = ((marketplaceResult.data as MarketplaceNotification[]) || [])
+        .map((notification) => ({ ...notification, source: 'marketplace' as const }));
+      setNotifications([...auctionNotifications, ...tradeNotifications, ...marketplaceNotifications]
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
         .slice(0, 20));
     }
 
     void loadNotifications();
     const interval = setInterval(() => void loadNotifications(), 30000);
-    return () => clearInterval(interval);
+    const channel = supabase
+      .channel(`marketplace-notifications-${userId}`)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'marketplace_notifications',
+        filter: `recipient_id=eq.${userId}`,
+      }, () => void loadNotifications())
+      .subscribe();
+    return () => {
+      clearInterval(interval);
+      void supabase.removeChannel(channel);
+    };
   }, [user?.id]);
 
   useEffect(() => {
@@ -86,7 +112,9 @@ export function Header() {
   async function openNotification(notification: AppNotification) {
     const { error } = notification.source === 'trade'
       ? await supabase.rpc('mark_trade_notification_read', { p_notification_id: notification.id })
-      : await supabase.rpc('mark_auction_winner_notification_read', { p_notification_id: notification.id });
+      : notification.source === 'auction'
+        ? await supabase.rpc('mark_auction_winner_notification_read', { p_notification_id: notification.id })
+        : await supabase.rpc('mark_marketplace_notification_read', { p_notification_id: notification.id });
     if (error) {
       setNotificationError('Could not update this notification. Please try again.');
       console.error('Notification update error:', error);
@@ -97,7 +125,26 @@ export function Header() {
       ? { ...item, read_at: item.read_at || new Date().toISOString() }
       : item));
     setNotificationMenuOpen(false);
-    navigate(notification.source === 'trade' ? { name: 'trades' } : { name: 'orders' });
+    if (notification.source === 'trade') {
+      navigate({ name: 'trades' });
+    } else if (notification.source === 'auction') {
+      navigate({ name: 'orders' });
+    } else if (notification.notification_type.startsWith('transaction_complaint')) {
+      const { data: order, error: orderError } = await supabase
+        .from('orders')
+        .select('buyer_id')
+        .eq('id', notification.entity_id)
+        .maybeSingle();
+      if (orderError || !order) {
+        setNotificationError(`Could not open the order for this notification${orderError ? `: ${orderError.message}` : '.'}`);
+        return;
+      }
+      navigate({ name: order.buyer_id === user?.id ? 'orders' : 'dashboard' });
+    } else if (notification.entity_type === 'listing') {
+      navigate({ name: 'listing', id: notification.entity_id });
+    } else {
+      navigate({ name: 'orders' });
+    }
   }
 
   const isActive = (name: string) => route.name === name;
@@ -150,9 +197,6 @@ export function Header() {
               </NavLink>
               <NavLink active={isActive('thrift-crawl')} onClick={() => navigate({ name: 'thrift-crawl' })}>
                 Thrift Crawl
-              </NavLink>
-              <NavLink active={isActive('lockers')} onClick={() => navigate({ name: 'lockers' })}>
-                Lockers
               </NavLink>
               <NavLink active={isActive('sell')} onClick={() => navigate({ name: 'sell' })}>
                 Sell
@@ -291,9 +335,6 @@ export function Header() {
                       <MenuItem icon={<MapPin className="w-4 h-4" />} onClick={() => navigate({ name: 'thrift-crawl' })}>
                         Thrift Crawl Planner
                       </MenuItem>
-                      <MenuItem icon={<Lock className="w-4 h-4" />} onClick={() => navigate({ name: 'lockers' })}>
-                        Locker Network
-                      </MenuItem>
                       <MenuItem icon={<Package className="w-4 h-4" />} onClick={() => navigate({ name: 'orders' })}>
                         My Orders
                       </MenuItem>
@@ -309,11 +350,24 @@ export function Header() {
                       <MenuItem icon={<Heart className="w-4 h-4" />} onClick={() => navigate({ name: 'wishlist' })}>
                         Wishlist
                       </MenuItem>
+                      <MenuItem icon={<History className="w-4 h-4" />} onClick={() => navigate({ name: 'recently-viewed' })}>
+                        Recently Viewed
+                      </MenuItem>
                       {canAccessModeration && (
                         <MenuItem icon={<ShieldCheck className="w-4 h-4" />} onClick={() => navigate({ name: 'admin' })}>
                           {profile?.role === 'admin' ? 'System Administration' : 'Content Moderation'}
                         </MenuItem>
                       )}
+                      <MenuItem
+                        icon={<ArrowLeftRight className="w-4 h-4" />}
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          setAccountSwitchError(null);
+                          setAccountSwitcherOpen(true);
+                        }}
+                      >
+                        Switch account
+                      </MenuItem>
                       <div className="border-t border-ink-100 mt-1 pt-1">
                         <MenuItem icon={<X className="w-4 h-4" />} onClick={() => signOut()}>
                           Sign Out
@@ -365,9 +419,6 @@ export function Header() {
               <MobileNavLink onClick={() => navigate({ name: 'thrift-crawl' })} icon={<MapPin className="w-4 h-4" />}>
                 Thrift Crawl
               </MobileNavLink>
-              <MobileNavLink onClick={() => navigate({ name: 'lockers' })} icon={<Lock className="w-4 h-4" />}>
-                Locker Network
-              </MobileNavLink>
               <MobileNavLink onClick={() => navigate({ name: 'sell' })} icon={<Store className="w-4 h-4" />}>
                 Sell
               </MobileNavLink>
@@ -406,6 +457,96 @@ export function Header() {
           </div>
         )}
       </header>
+      {accountSwitcherOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="account-switcher-title">
+          <div className="flex max-h-[90vh] w-full max-w-sm flex-col overflow-hidden rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="account-switcher-title" className="font-serif text-xl font-bold text-ink-900">Choose an account</h2>
+                <p className="mt-1 text-sm text-ink-500">
+                  {deviceAccounts.length} {deviceAccounts.length === 1 ? 'account' : 'accounts'} signed in on this device
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAccountSwitcherOpen(false)}
+                disabled={!!switchingAccountId}
+                className="rounded-lg p-2 text-ink-500 hover:bg-ink-100"
+                aria-label="Close account chooser"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+              {deviceAccounts.map((account) => {
+                const isCurrentAccount = account.userId === user?.id;
+                return (
+                  <div
+                    key={account.userId}
+                    className="flex items-center gap-2 rounded-xl border border-ink-100 p-2"
+                  >
+                    <button
+                      type="button"
+                      disabled={!!switchingAccountId || isCurrentAccount}
+                      onClick={() => {
+                        setAccountSwitchError(null);
+                        setSwitchingAccountId(account.userId);
+                        void switchAccount(account.userId).then(({ error }) => {
+                          if (error) {
+                            setAccountSwitchError(error);
+                            return;
+                          }
+                          setAccountSwitcherOpen(false);
+                          navigate({ name: 'home' });
+                        }).catch((error: unknown) => {
+                          setAccountSwitchError(error instanceof Error ? error.message : 'Could not switch accounts.');
+                        }).finally(() => setSwitchingAccountId(null));
+                      }}
+                      className={cn(
+                        'min-w-0 flex-1 rounded-lg px-2 py-2 text-left transition-colors',
+                        isCurrentAccount ? 'text-ink-400' : 'hover:bg-sage-50',
+                      )}
+                    >
+                      <span className="block truncate text-sm font-semibold text-ink-900">{account.email || 'Account'}</span>
+                      <span className="mt-0.5 block text-xs text-ink-500">
+                        {isCurrentAccount ? 'Currently signed in' : 'Signed in on this device'}
+                      </span>
+                    </button>
+                    {!isCurrentAccount && (
+                      <button
+                        type="button"
+                        disabled={!!switchingAccountId}
+                        onClick={() => removeDeviceAccount(account.userId)}
+                        className="rounded-lg p-2 text-ink-400 hover:bg-terracotta-50 hover:text-terracotta-700"
+                        aria-label={`Remove ${account.email || 'account'} from this device`}
+                        title="Remove from this device"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAccountSwitcherOpen(false);
+                navigate({ name: 'auth' });
+              }}
+              className="mt-3 w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-sage-800 hover:bg-sage-50"
+            >
+              + Add another account
+            </button>
+            {accountSwitchError && (
+              <p role="alert" className="mt-3 rounded-lg bg-terracotta-50 p-3 text-sm text-terracotta-700">
+                {accountSwitchError}
+              </p>
+            )}
+            {switchingAccountId && <p role="status" className="mt-3 text-center text-sm text-ink-500">Switching account…</p>}
+          </div>
+        </div>
+      )}
       <div className="h-16" />
     </>
   );

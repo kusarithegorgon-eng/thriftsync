@@ -7,7 +7,10 @@ if (!supabaseUrl || !supabaseAnonKey) {
   throw new Error('Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file.');
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+export const supabaseAuthStorageKey = `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`;
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: { storageKey: supabaseAuthStorageKey },
+});
 export type Profile = {
   id: string; role: 'buyer' | 'seller' | 'courier' | 'moderator' | 'admin'; display_name: string;
   avatar_url: string | null; bio: string | null; default_lat: number | null;
@@ -15,6 +18,7 @@ export type Profile = {
   account_status: 'active' | 'restricted' | 'suspended';
   account_status_updated_at: string; account_restricted_until: string | null;
   buyer_rating_avg: number; buyer_rating_count: number;
+  trade_rating_avg: number; trade_rating_count: number;
   created_at: string;
 };
 export type Boutique = {
@@ -24,7 +28,7 @@ export type Boutique = {
   barangay: string | null; pickup_available: boolean; courier_delivery: boolean;
   policies: string | null; rating_avg: number; rating_count: number;
   operating_hours: Record<string, string>; seller_rating_avg: number;
-  seller_rating_count: number; created_at: string;
+  seller_rating_count: number; seller_identity_verified: boolean; created_at: string;
 };
 export type ImageAngle = 'front' | 'back' | 'left' | 'right' | 'detail' | 'flaw' | 'tag' | 'other';
 export type ImageMetadata = { url: string; angle: ImageAngle; is_flaw: boolean; caption?: string };
@@ -34,6 +38,8 @@ export type Listing = {
   id: string; boutique_id: string; title: string; description: string | null; price: number;
   era: string | null; category: string | null;
   condition_grade: 'Mint' | 'Excellent' | 'Good' | 'Fair' | 'Distressed' | null;
+  defect_disclosure: string | null;
+  seller_photo_attested_at: string | null;
   material: string | null; images: string[]; image_metadata: ImageMetadata[] | null;
   listing_type: 'fixed' | 'auction'; auction_mode: AuctionMode; auction_end_at: string | null;
   auction_start_at: string | null; auction_duration_days: number | null;
@@ -76,11 +82,12 @@ export type AdminAuditLog = {
 };
 export type Order = {
   id: string; buyer_id: string; listing_id: string; boutique_id: string; amount: number;
-  status: 'pending_payment' | 'payment_expired' | 'escrow_held' | 'shipped' | 'delivered' | 'completed' | 'disputed' | 'refunded' | 'in_escrow';
+  status: 'pending_payment' | 'payment_expired' | 'escrow_held' | 'shipped' | 'delivered' | 'completed' | 'disputed' | 'refunded' | 'in_escrow' | 'cancelled';
   shipping_address: string | null; tracking_number: string | null; delivery_method: 'courier' | 'pickup' | 'locker';
   locker_location_id: string | null; payment_method: 'paymongo' | 'voucher' | 'gcash_demo' | 'cash_on_delivery' | 'unknown';
   payment_is_simulated: boolean; payment_due_at: string | null; payment_reference: string | null;
-  paid_at: string | null; created_at: string;
+  paid_at: string | null; pickup_cash_collected_at: string | null;
+  inventory_returned_at: string | null; inventory_returned_by: string | null; created_at: string;
 };
 export type DeliveryJobStatus = 'assigned' | 'accepted' | 'picked_up' | 'in_transit' | 'delivered' | 'cancelled';
 export type DeliveryJob = {
@@ -99,6 +106,11 @@ export type AuctionWinnerNotification = {
   id: string; recipient_id: string; listing_id: string; order_id: string;
   title: string; body: string; read_at: string | null; created_at: string;
 };
+export type MarketplaceNotification = {
+  id: string; recipient_id: string;
+  notification_type: string; entity_type: 'order' | 'listing' | 'checkout'; entity_id: string;
+  dedupe_key: string; title: string; body: string; read_at: string | null; created_at: string;
+};
 export type Review = { id: string; boutique_id: string; reviewer_id: string; rating: number; body: string | null; created_at: string };
 export type ListingWithBoutique = Listing & { boutiques: Pick<Boutique, 'id' | 'name' | 'slug' | 'logo_url' | 'seller_id' | 'seller_rating_avg' | 'seller_rating_count'> | null };
 export type BoutiqueWithListings = Boutique & { listings: Listing[] };
@@ -110,12 +122,18 @@ export type TradeItem = {
   listings: Pick<Listing, 'id' | 'title' | 'images' | 'price'> | null;
 };
 export type TradeEvent = { id: string; trade_offer_id: string; actor_id: string | null; event_type: string; from_status: string | null; to_status: string | null; metadata: Record<string, unknown>; created_at: string };
+export type TradeReview = {
+  id: string; trade_offer_id: string; reviewer_id: string; reviewee_id: string;
+  rating: number; body: string | null; created_at: string;
+};
 export type TradeNotification = {
   id: string; recipient_id: string; trade_offer_id: string; title: string;
   body: string; read_at: string | null; created_at: string;
 };
 export type TradeShipment = { id: string; trade_offer_id: string; party: 'A' | 'B'; sender_id: string; recipient_id: string; tracking_number: string | null; label_url: string | null; shipped_at: string | null; delivered_at: string | null; inspection_ends_at: string | null; status: string; created_at: string };
-export type TradeOfferWithItems = TradeOffer & { trade_items: TradeItem[]; trade_shipments: TradeShipment[] };
+export type TradeOfferWithItems = TradeOffer & {
+  trade_items: TradeItem[]; trade_shipments: TradeShipment[]; trade_reviews: TradeReview[];
+};
 export type VoucherScope = 'PLATFORM' | 'BOUTIQUE' | 'CATEGORY';
 export type VoucherDiscountType = 'PERCENTAGE' | 'FIXED_AMOUNT';
 export type VoucherStatus = 'ACTIVE' | 'PAUSED' | 'EXPIRED' | 'REVOKED';
@@ -156,8 +174,5 @@ export type LoyaltyLedgerEntry = {
   reason: 'completed_order' | 'reward_redemption'; order_id: string | null;
   voucher_id: string | null; created_at: string;
 };
-export type LockerLocation = { id: string; partner_name: string; address: string; barangay: string | null; city_municipality: string; lat: number; lng: number; district_id: string | null; operating_hours: Record<string, string>; capacity_total: number; capacity_available: number; is_active: boolean; contact_phone: string | null; created_at: string };
-export type LockerHandoff = { id: string; locker_location_id: string; order_id: string | null; user_id: string; pin_code: string; status: string; drop_off_window_start: string | null; drop_off_window_end: string | null; dropped_off_at: string | null; picked_up_at: string | null; created_at: string };
-export type HandoffPinResult = { handoff_id: string; pin_code: string; locker_name: string; expires_at: string };
 export type RouteSegment = { from_lat: number; from_lng: number; to_lat: number; to_lng: number; distance_km: number; time_minutes: number };
 export type OptimizedRoute = { ordered_stops: ItineraryStop[]; segments: RouteSegment[]; total_distance_km: number; total_time_minutes: number };
