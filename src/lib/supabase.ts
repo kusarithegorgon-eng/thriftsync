@@ -35,7 +35,7 @@ export type ImageMetadata = { url: string; angle: ImageAngle; is_flaw: boolean; 
 export type AuctionMode = 'ENGLISH' | 'DUTCH';
 export type ModerationStatus = 'pending_review' | 'approved' | 'rejected' | 'temporarily_hidden';
 export type Listing = {
-  id: string; boutique_id: string; title: string; description: string | null; price: number;
+  id: string; boutique_id: string; title: string; description: string | null; price: number; current_bid?: number | null;
   era: string | null; category: string | null;
   condition_grade: 'Mint' | 'Excellent' | 'Good' | 'Fair' | 'Distressed' | null;
   defect_disclosure: string | null;
@@ -53,7 +53,7 @@ export type Listing = {
   automated_flags: string[];
   sku: string | null; coa_verified: boolean; views: number; created_at: string;
 };
-export type Bid = { id: string; listing_id: string; bidder_id: string; amount: number; is_winning: boolean; created_at: string };
+export type Bid = { id: number; listing_id: string; bidder_id: string; amount: number; is_winning: boolean; created_at: string };
 export type PublicBid = { id: string; listing_id: string; bidder_label: string; amount: number; is_winning: boolean; created_at: string };
 export type SellerAuctionBid = {
   id: string; listing_id: string; bidder_id: string; display_name: string; avatar_url: string | null;
@@ -146,7 +146,13 @@ export type VoucherRedemption = { id: string; voucher_id: string; user_id: strin
 export type VoucherValidationResult = { valid: boolean; code: string | null; discount_type: VoucherDiscountType | null; discount_value: number; discount_amount: number; scope: VoucherScope | null; message: string };
 export type CebuBarangay = { id: string; name: string; city_municipality: string; lat: number; lng: number; is_metro_cebu: boolean };
 export type GeofenceResult = { within_cebu: boolean; nearest_barangay: CebuBarangay | null; message: string };
-export type BidResult = { success: boolean; min_next_bid: number | null; message: string; new_current_bid: number | null };
+export type BidResult = {
+  success: boolean;
+  error: string | null;
+  current_bid: number | null;
+  min_next_bid: number | null;
+  auction_end_at?: string;
+};
 export type CebuDistrict = { id: string; name: string; city_municipality: string; center_lat: number; center_lng: number; radius_km: number; is_metro: boolean };
 export type TransportMode = 'walking' | 'driving' | 'motorbike' | 'jeepney';
 export type ItineraryStop = {

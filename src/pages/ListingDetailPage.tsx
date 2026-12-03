@@ -3,9 +3,10 @@ import { Gavel, Heart, BadgeCheck, MapPin, MessageCircle, Shield, Truck, Leaf, C
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { useCart } from '@/lib/cart';
-import { supabase, type Listing, type Boutique, type PublicBid, type ListingWithBoutique, type ImageMetadata, type BidResult, type Order, type ReportCategory } from '@/lib/supabase';
-import { formatPrice, formatPriceDetailed, formatCountdown, isAuctionActive, formatTimeAgo, cn, getMinNextBid, getIncrementTierLabel, computeDutchPrice, getNextDropTime } from '@/lib/utils';
+import { supabase, type Listing, type Boutique, type PublicBid, type ListingWithBoutique, type ImageMetadata, type Order, type ReportCategory } from '@/lib/supabase';
+import { formatPrice, isAuctionActive, formatTimeAgo, cn, computeDutchPrice, getNextDropTime } from '@/lib/utils';
 import { ListingCard } from '@/components/ListingCard';
+import { AuctionBidPanel } from '@/components/AuctionBidPanel';
 import { ReportSubmissionModal } from '@/components/ReportSubmissionModal';
 
 export function ListingDetailPage({ listingId }: { listingId: string }) {
@@ -21,13 +22,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedImage, setSelectedImage] = useState(0);
-  const [bidAmount, setBidAmount] = useState('');
-  const [bidError, setBidError] = useState<string | null>(null);
-  const [bidSuccess, setBidSuccess] = useState(false);
-  const [bidding, setBidding] = useState(false);
-  const [bidLiveStatus, setBidLiveStatus] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const [bidFeedError, setBidFeedError] = useState<string | null>(null);
-  const [timeLeft, setTimeLeft] = useState('');
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportCategory, setReportCategory] = useState<ReportCategory>('stolen_goods');
   const [userOrderForListing, setUserOrderForListing] = useState<Order | null>(null);
@@ -50,6 +45,10 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
     setBidFeedError(null);
     setBids((data as PublicBid[]) || []);
   }, [listingId]);
+
+  const updateAuctionListing = useCallback((patch: Partial<Listing>) => {
+    setListing((current) => current ? { ...current, ...patch } : current);
+  }, []);
 
   const loadListing = useCallback(async () => {
     setLoading(true);
@@ -195,49 +194,6 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
     loadListing();
   }, [loadListing]);
 
-  const isEnglishAuction = listing?.listing_type === 'auction' && listing.auction_mode === 'ENGLISH';
-
-  useEffect(() => {
-    if (!isEnglishAuction) return;
-
-    let active = true;
-    let subscribed = false;
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    setBidLiveStatus('connecting');
-    const channel = supabase
-      .channel(`auction-bid-feed-${listingId}`)
-      .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'auction_bid_feed',
-        filter: `listing_id=eq.${listingId}`,
-      }, () => {
-        if (refreshTimer) clearTimeout(refreshTimer);
-        refreshTimer = setTimeout(() => { void loadAuctionBids(); }, 100);
-      })
-      .subscribe((status) => {
-        if (!active) return;
-        if (status === 'SUBSCRIBED') {
-          subscribed = true;
-          setBidLiveStatus('live');
-          void loadAuctionBids();
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          subscribed = false;
-          setBidLiveStatus('offline');
-        }
-      });
-    const fallbackRefresh = setInterval(() => {
-      if (!subscribed) void loadAuctionBids();
-    }, 15000);
-
-    return () => {
-      active = false;
-      if (refreshTimer) clearTimeout(refreshTimer);
-      clearInterval(fallbackRefresh);
-      void supabase.removeChannel(channel);
-    };
-  }, [isEnglishAuction, listingId, loadAuctionBids]);
-
   useEffect(() => {
     const currentUserId = user?.id;
     if (!currentUserId || !listingId) {
@@ -260,16 +216,6 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
 
     loadUserOrder();
   }, [listingId, user]);
-
-  // Countdown timer for English auctions
-  useEffect(() => {
-    if (listing?.auction_end_at && listing.listing_type === 'auction') {
-      const update = () => setTimeLeft(formatCountdown(listing.auction_end_at!));
-      update();
-      const interval = setInterval(update, 1000);
-      return () => clearInterval(interval);
-    }
-  }, [listing]);
 
   // Dutch auction live price decay
   useEffect(() => {
@@ -335,9 +281,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
   const isAuction = listing.listing_type === 'auction';
   const isDutch = isAuction && listing.auction_mode === 'DUTCH';
   const auctionActive = isAuctionActive(listing);
-  const currentBid = bids.length > 0 ? Number(bids[0].amount) : Number(listing.price);
-  const minNextBid = getMinNextBid(currentBid, listing.increment_step);
-  const incrementLabel = getIncrementTierLabel(currentBid);
+  const currentBid = Number(listing.current_bid ?? (bids.length > 0 ? bids[0].amount : listing.price));
 
   // Image metadata with structured angle/flaw info
   const imageMeta: ImageMetadata[] = listing.image_metadata || [];
@@ -351,49 +295,6 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
   const fraudReportEligible = Boolean(
     userOrderForListing && ['escrow_held', 'in_escrow', 'shipped', 'delivered'].includes(userOrderForListing.status),
   );
-
-  async function handleBid(e: React.FormEvent) {
-    e.preventDefault();
-    setBidError(null);
-    setBidSuccess(false);
-
-    if (!user) {
-      navigate({ name: 'auth' });
-      return;
-    }
-
-    const amount = parseFloat(bidAmount);
-    if (isNaN(amount)) {
-      setBidError('Enter a valid bid amount');
-      return;
-    }
-
-    setBidding(true);
-
-    const { data: bidRows, error } = await supabase.rpc('place_bid', {
-      p_listing_id: listingId,
-      p_bidder_id: user.id,
-      p_bid_amount: amount,
-    });
-    if (error) {
-      setBidError(error.message);
-      await loadAuctionBids();
-      setBidding(false);
-      return;
-    }
-    const result = bidRows?.[0] as BidResult | undefined;
-    if (!result?.success) {
-      setBidError(result?.message || 'Bid failed.');
-      await loadAuctionBids();
-      setBidding(false);
-      return;
-    }
-    setBidSuccess(true);
-    setBidAmount('');
-
-    await loadAuctionBids();
-    setBidding(false);
-  }
 
   async function handleClaimDutch() {
     if (!user) {
@@ -621,76 +522,15 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
             {isAuction && !isDutch ? (
               <>
                 {/* English Auction */}
-                <div className="flex items-end justify-between mb-4">
-                  <div>
-                    <p className="text-xs text-ink-500 uppercase tracking-wide mb-1">
-                      {bids.length > 0 ? 'Current Bid' : 'Starting Bid'}
-                    </p>
-                    <p className="font-serif text-3xl font-bold text-ink-900">{formatPrice(currentBid)}</p>
-                    <p className="text-xs text-ink-500 mt-1">
-                      {bids.length} bid{bids.length !== 1 ? 's' : ''}
-                    </p>
-                    <p aria-live="polite" className="mt-1 flex items-center gap-1.5 text-[10px] text-ink-500">
-                      <span className={cn(
-                        'h-1.5 w-1.5 rounded-full',
-                        bidLiveStatus === 'live' ? 'bg-sage-500' : 'bg-gold-500',
-                      )} />
-                      {bidLiveStatus === 'live' ? 'Live bid updates' : bidLiveStatus === 'offline' ? 'Reconnecting; auto-refreshing' : 'Connecting to live bids…'}
-                    </p>
-                    {bidFeedError && (
-                      <p role="status" className="mt-1 max-w-xs text-[10px] text-terracotta-600">{bidFeedError}</p>
-                    )}
-                  </div>
-                  <div className={cn('text-right', auctionActive ? '' : 'opacity-50')}>
-                    <p className="text-xs text-ink-500 uppercase tracking-wide mb-1">Time Left</p>
-                    <p className={cn(
-                      'font-mono text-lg font-semibold',
-                      auctionActive && timeLeft.includes('h') && !timeLeft.startsWith('0') ? 'text-ink-900' : auctionActive ? 'text-terracotta-600' : 'text-ink-500',
-                    )}>
-                      {auctionActive ? timeLeft : 'Auction Ended'}
-                    </p>
-                  </div>
-                </div>
-
-                {auctionActive && (
-                  <form onSubmit={handleBid} className="space-y-3">
-                    <div>
-                      <label className="text-xs text-ink-500 mb-1 block">
-                        Your maximum bid <span className="font-medium text-ink-900">({formatPriceDetailed(minNextBid)} minimum)</span>
-                      </label>
-                      <p className="text-[10px] text-ink-400 mb-2">
-                        {incrementLabel} The system will raise your bid only as needed, up to your maximum.
-                      </p>
-                      <div className="flex gap-2">
-                        <div className="relative flex-1">
-                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400 text-sm">₱</span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min={minNextBid}
-                            value={bidAmount}
-                            onChange={(e) => setBidAmount(e.target.value)}
-                            placeholder={minNextBid.toFixed(2)}
-                            className="input-field pl-7"
-                          />
-                        </div>
-                        <button type="submit" disabled={bidding} className="btn-terracotta px-6">
-                          {bidding ? 'Saving...' : 'Set Maximum'}
-                        </button>
-                      </div>
-                    </div>
-                    {bidError && (
-                      <p className="text-xs text-terracotta-600 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" />{bidError}
-                      </p>
-                    )}
-                    {bidSuccess && (
-                      <p className="text-xs text-sage-600 flex items-center gap-1">
-                        <BadgeCheck className="w-3 h-3" /> Your maximum bid is active.
-                      </p>
-                    )}
-                  </form>
-                )}
+                <AuctionBidPanel
+                  listing={listing}
+                  bids={bids}
+                  bidFeedError={bidFeedError}
+                  onBidsRefresh={loadAuctionBids}
+                  onFeedError={setBidFeedError}
+                  onListingUpdate={updateAuctionListing}
+                  sellerId={boutique?.seller_id ?? null}
+                />
 
                 <p className="mt-3 text-[10px] leading-relaxed text-ink-500">
                   Winning bids are binding. The winner must pay through PayMongo within 24 hours; the seller can cancel only before the first bid.
