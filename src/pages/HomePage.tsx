@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Gavel, BadgeCheck, Shield, Truck, Sparkles, TrendingUp } from 'lucide-react';
 import { useRouter } from '@/lib/router';
+import { useAuth } from '@/lib/auth';
 import { supabase, type ListingWithBoutique, type Boutique } from '@/lib/supabase';
 import { ListingCard, ListingCardSkeleton } from '@/components/ListingCard';
 
 export function HomePage() {
   const { navigate } = useRouter();
+  const { welcomeBackName, consumeWelcomeBack } = useAuth();
   const [featuredListings, setFeaturedListings] = useState<ListingWithBoutique[]>([]);
   const [auctionListings, setAuctionListings] = useState<ListingWithBoutique[]>([]);
   const [boutiques, setBoutiques] = useState<Boutique[]>([]);
   const [loading, setLoading] = useState(true);
+  const [welcomeToast, setWelcomeToast] = useState<string | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -45,8 +48,31 @@ export function HomePage() {
     load();
   }, []);
 
+  useEffect(() => {
+    if (!welcomeBackName) return;
+    setWelcomeToast(`Welcome back, ${welcomeBackName}!`);
+    consumeWelcomeBack();
+  }, [consumeWelcomeBack, welcomeBackName]);
+
+  useEffect(() => {
+    if (!welcomeToast) return;
+    const timeout = setTimeout(() => setWelcomeToast(null), 5000);
+    return () => clearTimeout(timeout);
+  }, [welcomeToast]);
+
   return (
     <div className="animate-fade-in">
+      {welcomeToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed right-4 top-20 z-[100] flex max-w-sm items-center gap-3 rounded-xl border border-sage-200 bg-white px-4 py-3 text-sm font-medium text-ink-900 shadow-lg"
+        >
+          <BadgeCheck className="h-5 w-5 shrink-0 text-sage-600" />
+          {welcomeToast}
+        </div>
+      )}
+
       {/* Hero */}
       <section className="relative h-[70vh] min-h-[500px] overflow-hidden">
         <div className="absolute inset-0">
@@ -55,7 +81,7 @@ export function HomePage() {
             alt="Vintage boutique"
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-ink-950/50 via-ink-950/30 to-ink-950/60" />
+          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/90 via-stone-950/65 to-stone-950/20" />
         </div>
 
         <div className="relative h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col justify-center">
@@ -64,9 +90,9 @@ export function HomePage() {
               <Sparkles className="w-3.5 h-3.5 text-terracotta-500" />
               <span className="text-xs font-medium text-ink-900">One-of-a-kind vintage marketplace</span>
             </div>
-            <h1 className="font-serif text-4xl sm:text-5xl lg:text-6xl font-bold text-cream leading-[1.1] tracking-tight text-balance">
+            <h1 className="font-serif text-4xl sm:text-5xl lg:text-6xl font-bold text-white leading-[1.1] tracking-tight text-balance">
               Every piece has a story.<br />
-              <span className="italic text-terracotta-200">Yours to continue.</span>
+              <span className="italic font-semibold text-amber-300">Yours to continue.</span>
             </h1>
             <p className="mt-5 text-base sm:text-lg text-cream/80 leading-relaxed max-w-xl">
               Discover curated vintage from independent boutiques. Bid on rare finds, verify authenticity, and shop with confidence through our escrow-protected marketplace.
@@ -89,24 +115,26 @@ export function HomePage() {
           </div>
         </div>
 
-        {/* Stats bar */}
-        <div className="absolute bottom-0 left-0 right-0 bg-ink-950/60 backdrop-blur-sm">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-            <div className="grid grid-cols-3 gap-4 text-center">
-              <div>
-                <p className="font-serif text-2xl font-bold text-cream">2,400+</p>
-                <p className="text-xs text-cream/60">Unique Items</p>
-              </div>
-              <div className="border-x border-cream/20">
-                <p className="font-serif text-2xl font-bold text-cream">180+</p>
-                <p className="text-xs text-cream/60">Boutiques</p>
-              </div>
-              <div>
-                <p className="font-serif text-2xl font-bold text-cream">₱4.2M</p>
-                <p className="text-xs text-cream/60">GMV This Year</p>
-              </div>
+      </section>
+
+      {/* Illustrative marketplace metrics */}
+      <section className="border-b border-stone-200 bg-white">
+        <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div>
+              <p className="font-serif text-xl font-bold text-stone-900 sm:text-2xl">2,400+</p>
+              <p className="text-[11px] text-stone-500 sm:text-xs">Unique Items</p>
+            </div>
+            <div className="border-x border-stone-200">
+              <p className="font-serif text-xl font-bold text-stone-900 sm:text-2xl">180+</p>
+              <p className="text-[11px] text-stone-500 sm:text-xs">Boutiques</p>
+            </div>
+            <div>
+              <p className="font-serif text-xl font-bold text-stone-900 sm:text-2xl">₱4.2M</p>
+              <p className="text-[11px] text-stone-500 sm:text-xs">GMV This Year</p>
             </div>
           </div>
+          <p className="mt-2 text-center text-[10px] text-stone-400">Simulated marketplace metrics for demonstration.</p>
         </div>
       </section>
 

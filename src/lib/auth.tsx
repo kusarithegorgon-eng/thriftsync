@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
   getDeviceAccountRefreshToken,
   getDeviceAccounts,
@@ -19,6 +19,8 @@ type AuthContextValue = {
   restrictionReason: string | null;
   loading: boolean;
   passwordRecovery: boolean;
+  welcomeBackName: string | null;
+  consumeWelcomeBack: () => void;
   signUp: (email: string, password: string, displayName: string) => Promise<{ error: string | null; verificationRequired: boolean }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signInWithOAuth: (provider: 'google' | 'facebook' | 'x') => Promise<{ error: string | null }>;
@@ -42,8 +44,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [restrictionReason, setRestrictionReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
+  const [welcomeBackName, setWelcomeBackName] = useState<string | null>(null);
 
-  async function fetchProfile(userId: string) {
+  async function fetchProfile(userId: string): Promise<Profile | null> {
     const profileResult = await supabase
       .from('profiles')
       .select('*')
@@ -51,14 +54,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .maybeSingle();
     if (profileResult.error) {
       console.error('Error fetching profile:', profileResult.error);
-      return;
+      return null;
     }
-    if (!profileResult.data) return;
+    if (!profileResult.data) return null;
     const nextProfile = profileResult.data as Profile;
     setProfile(nextProfile);
     if (!nextProfile.account_status || nextProfile.account_status === 'active') {
       setRestrictionReason(null);
-      return;
+      return nextProfile;
     }
 
     const restrictionResult = await supabase
@@ -72,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else {
       setRestrictionReason(restrictionResult.data?.reason || null);
     }
+    return nextProfile;
   }
 
   useEffect(() => {
@@ -103,7 +107,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             email: session.user.email || '',
             courierSetupRequired: session.user.user_metadata?.courier_setup_required === true,
           });
-          await fetchProfile(session.user.id);
+          const nextProfile = await fetchProfile(session.user.id);
+          if (event === 'SIGNED_IN' && sessionStorage.getItem('thriftsync.oauth-login-pending') === 'true') {
+            sessionStorage.removeItem('thriftsync.oauth-login-pending');
+            setWelcomeBackName(
+              nextProfile?.display_name
+                || session.user.user_metadata?.display_name
+                || session.user.user_metadata?.full_name
+                || session.user.email?.split('@')[0]
+                || 'there',
+            );
+          }
         } else {
           setUser(null);
           setProfile(null);
@@ -194,18 +208,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email: data.user.email || '',
         courierSetupRequired: data.user.user_metadata?.courier_setup_required === true,
       });
-      await fetchProfile(data.user.id);
+      const signedInProfile = await fetchProfile(data.user.id);
+      setWelcomeBackName(
+        signedInProfile?.display_name
+          || data.user.user_metadata?.display_name
+          || data.user.email?.split('@')[0]
+          || 'there',
+      );
     }
     return { error: null };
   }
 
   async function signInWithOAuth(provider: 'google' | 'facebook' | 'x') {
+    sessionStorage.setItem('thriftsync.oauth-login-pending', 'true');
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
       options: { redirectTo: window.location.origin },
     });
+    if (error) sessionStorage.removeItem('thriftsync.oauth-login-pending');
     return { error: error?.message || null };
   }
+
+  const consumeWelcomeBack = useCallback(() => setWelcomeBackName(null), []);
 
   async function switchAccount(userId: string) {
     if (userId === user?.id) return { error: null };
@@ -338,6 +362,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       restrictionReason,
       loading,
       passwordRecovery,
+      welcomeBackName,
+      consumeWelcomeBack,
       signUp,
       signIn,
       signInWithOAuth,

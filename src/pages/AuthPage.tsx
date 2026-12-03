@@ -128,7 +128,7 @@ export function AuthPage() {
               : passwordSetupRequired
                 ? courierSetupRequired ? 'Set your driver password' : 'Choose a new password'
                 : mode === 'signin'
-                  ? 'Welcome back'
+                ? 'Sign in to ThriftSync'
                   : mode === 'reset'
                     ? 'Reset your password'
                     : 'Join ThriftSync'}
@@ -141,10 +141,10 @@ export function AuthPage() {
                   ? 'Create a password to finish setting up your seller-managed driver account.'
                   : 'Enter and confirm a new password for your account.'
                 : mode === 'signin'
-                  ? 'Sign in to your account to continue'
+                  ? 'Enter your credentials to access your account.'
                   : mode === 'reset'
                     ? 'We will email you a secure password reset link.'
-                    : 'Create an account to start buying and selling'}
+                    : 'Create an account to buy, sell, or trade in Cebu.'}
           </p>
         </div>
 
