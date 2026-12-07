@@ -145,7 +145,11 @@ async function exportKycAudit(): Promise<void> {
       'Courier',
       record.status === 'approved' ? 'verified' : record.status === 'needs_review' ? 'manual_review' : record.status,
       record.verified_id_type || record.document_type || '',
-      record.verification_method === 'smile_id' ? 'Smile ID' : 'Manual Review',
+      record.verification_method === 'groq_vision'
+        ? 'Automated Image Check'
+        : record.verification_method === 'smile_id'
+          ? 'Automated Check'
+          : 'Manual Review',
       record.status === 'approved' ? record.reviewed_at || '' : '',
     ]),
   ];

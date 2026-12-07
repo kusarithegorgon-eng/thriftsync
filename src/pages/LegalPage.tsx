@@ -72,7 +72,7 @@ function PrivacyNotice() {
       <Section title="Information we handle">
         <ul className="list-disc pl-5 space-y-1">
           <li>Account details such as email address, display name, account ID, and seller/buyer role.</li>
-          <li>Identity documents, legal names, and account email submitted for seller/courier verification, plus selfie and liveness data sent to Smile ID when you choose automated verification. We retain only verification outcomes and limited review metadata for clear automated checks.</li>
+          <li>Identity documents and legal names submitted for automated seller/courier verification. We retain verification outcomes and limited review metadata for clear and exception checks.</li>
           <li>Store and product details, product photos, messages, reviews, bids, wishlist activity, and private recently viewed history.</li>
           <li>Order details, delivery or pickup address details, voucher use, trade activity, and transaction complaints you submit.</li>
           <li>Location details, such as a boutique location or delivery coordinates, when you provide them.</li>
@@ -112,13 +112,8 @@ function PrivacyNotice() {
           exception handling; unclear results are not automatically approved.
         </p>
         <p className="mt-2">
-          Courier license verification uses Smile ID when that service is configured. Smile ID's
-          hosted flow processes identity documents and related biometric information under its own
-          privacy, security, and retention terms; review the{' '}
-          <a href="https://usesmileid.com/privacy" target="_blank" rel="noreferrer" className="text-terracotta-700 underline">
-            Smile ID Privacy Notice
-          </a>
-          {' '}before consenting. Flagged courier cases may require administrator review.
+          Courier license verification uses the configured automated image-processing service. The
+          temporary image is inspected and deleted after the check. Flagged courier cases may require administrator review.
         </p>
         <p className="mt-2">
           Courier delivery access requires a driver license with a clear verification result and
@@ -136,8 +131,8 @@ function PrivacyNotice() {
           described in their own privacy and service terms. We may disclose information where necessary
           to operate the service, comply with a lawful request, protect users or rights, or handle a
           business transfer. Seller identity images may be processed by the configured Groq or
-          Google Gemini AI provider, and courier documents may be processed by Smile ID when you
-          consent. We do not sell personal information.
+          Google Gemini AI provider, and courier documents may be processed by that configured
+          automated provider when you consent. We do not sell personal information.
         </p>
       </Section>
       <Section title="Storage, retention, and security">

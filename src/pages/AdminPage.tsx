@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  ShieldCheck, CheckCircle2, XCircle, Clock, Search, Package, CheckSquare,
+  ShieldCheck, CheckCircle2, XCircle, Clock, Search, Package,
   ChevronRight, AlertCircle, Store, RefreshCw, FileText, Users,
   LayoutDashboard, History as HistoryIcon, BadgeCheck, MessageSquareWarning,
 } from 'lucide-react';
@@ -32,7 +32,6 @@ type AdminSummary = {
   restricted_accounts: number;
   suspended_accounts: number;
   active_listings: number;
-  pending_listings: number;
   temporarily_hidden_listings: number;
   active_auctions: number;
   pending_auction_payments: number;
@@ -237,7 +236,7 @@ export function AdminPage() {
   const { navigate } = useRouter();
   const [listings, setListings] = useState<ListingWithBoutique[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<ModerationStatus | 'all'>('pending_review');
+  const [filter, setFilter] = useState<ModerationStatus | 'all'>('approved');
   const [searchQuery, setSearchQuery] = useState('');
   const [sellerSearch, setSellerSearch] = useState('');
   const [sellerRatingFilter, setSellerRatingFilter] = useState('0');
@@ -245,10 +244,6 @@ export function AdminPage() {
   const [listingLoadError, setListingLoadError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<{ id: string; text: string; success: boolean } | null>(null);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [bulkMessage, setBulkMessage] = useState<{ text: string; success: boolean } | null>(null);
-  const [rejectModal, setRejectModal] = useState<{ listingId: string | null; listingTitle: string } | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
   const [selectedListing, setSelectedListing] = useState<ListingWithBoutique | null>(null);
   const [moderationHistory, setModerationHistory] = useState<ModerationAction[]>([]);
   const [moderationHistoryError, setModerationHistoryError] = useState<string | null>(null);
@@ -267,7 +262,7 @@ export function AdminPage() {
   const [accountMessage, setAccountMessage] = useState<{ text: string; success: boolean } | null>(null);
   const [accountStatusReason, setAccountStatusReason] = useState('');
   const [accountRestrictionExpiry, setAccountRestrictionExpiry] = useState('');
-  const [activeSection, setActiveSection] = useState<'overview' | 'listings' | 'reports' | 'accounts' | 'history' | 'seller-verification' | 'transaction-complaints'>('listings');
+  const [activeSection, setActiveSection] = useState<'overview' | 'listings' | 'reports' | 'accounts' | 'history' | 'seller-verification' | 'transaction-complaints'>('reports');
   const [adminSummary, setAdminSummary] = useState<AdminSummary | null>(null);
   const [adminSummaryLoading, setAdminSummaryLoading] = useState(false);
   const [adminSummaryError, setAdminSummaryError] = useState<string | null>(null);
@@ -393,7 +388,6 @@ export function AdminPage() {
 
   const loadListings = useCallback(async () => {
     setLoading(true);
-    setSelectedIds([]);
     setListingLoadError(null);
     let matchingBoutiqueIds: string[] | null = null;
     const sellerNameOrId = isSystemAdmin ? sellerSearch.trim() : '';
@@ -540,12 +534,15 @@ export function AdminPage() {
 
   useEffect(() => {
     if (user && hasModerationAccess) {
-      loadListings();
       void loadReports();
       void loadGeneralReports();
     }
     if (user && isSystemAdmin) void loadProfiles();
-  }, [user, hasModerationAccess, isSystemAdmin, loadListings, loadProfiles, loadReports]);
+  }, [user, hasModerationAccess, isSystemAdmin, loadProfiles, loadReports]);
+
+  useEffect(() => {
+    if (user && hasModerationAccess && activeSection === 'listings') void loadListings();
+  }, [user, hasModerationAccess, activeSection, loadListings]);
 
   useEffect(() => {
     if (!user || !isSystemAdmin) return;
@@ -633,49 +630,6 @@ export function AdminPage() {
     }));
     setGeneralReports(withEvidence);
     setGeneralReportsError(null);
-  }
-
-  async function approve(listingId: string) {
-    setActionLoading(listingId);
-    setActionMessage(null);
-    try {
-      const { data, error } = await supabase.rpc('approve_listing', {
-        p_listing_id: listingId,
-      });
-      if (error) throw error;
-      const row = data?.[0];
-      setActionMessage({ id: listingId, text: row?.message || 'Approved', success: row?.success ?? true });
-      if (row?.success) {
-        setListings((prev) => prev.filter((l) => l.id !== listingId));
-      }
-    } catch (err) {
-      setActionMessage({ id: listingId, text: err instanceof Error ? err.message : 'Failed to approve', success: false });
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
-  async function reject(listingId: string, reason: string) {
-    setActionLoading(listingId);
-    setActionMessage(null);
-    try {
-      const { data, error } = await supabase.rpc('reject_listing', {
-        p_listing_id: listingId,
-        p_reason: reason,
-      });
-      if (error) throw error;
-      const row = data?.[0];
-      setActionMessage({ id: listingId, text: row?.message || 'Rejected', success: row?.success ?? true });
-      if (row?.success) {
-        setListings((prev) => prev.filter((l) => l.id !== listingId));
-        setRejectModal(null);
-        setRejectReason('');
-      }
-    } catch (err) {
-      setActionMessage({ id: listingId, text: err instanceof Error ? err.message : 'Failed to reject', success: false });
-    } finally {
-      setActionLoading(null);
-    }
   }
 
   async function applyListingAction(
@@ -947,38 +901,6 @@ export function AdminPage() {
     }
   }
 
-  async function moderateSelected(action: 'approve' | 'reject', reason?: string) {
-    const pendingIds = listings
-      .filter((listing) => listing.moderation_status === 'pending_review' && selectedIds.includes(listing.id))
-      .map((listing) => listing.id);
-    if (!pendingIds.length) return;
-
-    setActionLoading('bulk');
-    setBulkMessage(null);
-    try {
-      const { data, error } = await supabase.rpc('bulk_moderate_listings', {
-        p_listing_ids: pendingIds,
-        p_action: action,
-        p_reason: reason || null,
-      });
-      if (error) throw error;
-      const result = data?.[0];
-      if (!result) throw new Error('Bulk moderation did not return a result.');
-      setBulkMessage({ text: result.message, success: result.processed_count > 0 });
-      setSelectedIds([]);
-      setRejectModal(null);
-      setRejectReason('');
-      await loadListings();
-    } catch (err) {
-      setBulkMessage({
-        text: err instanceof Error ? err.message : 'Bulk moderation failed.',
-        success: false,
-      });
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
   if (authLoading) {
     return <div className="max-w-7xl mx-auto px-4 py-16 text-center text-ink-500">Loading...</div>;
   }
@@ -993,10 +915,6 @@ export function AdminPage() {
       </div>
     );
   }
-  const pendingCount = listings.filter((l) => l.moderation_status === 'pending_review').length;
-  const pendingListings = listings.filter((listing) => listing.moderation_status === 'pending_review');
-  const selectedPendingCount = pendingListings.filter((listing) => selectedIds.includes(listing.id)).length;
-  const allPendingSelected = pendingListings.length > 0 && selectedPendingCount === pendingListings.length;
   const search = accountSearch.trim().toLowerCase();
   const visibleProfiles = managedProfiles.filter((managedProfile) =>
     managedProfile.display_name.toLowerCase().includes(search)
@@ -1016,12 +934,6 @@ export function AdminPage() {
       date,
     ].some((value) => value.toLowerCase().includes(historySearchTerm));
   });
-
-  function toggleListingSelection(listingId: string) {
-    setSelectedIds((current) => current.includes(listingId)
-      ? current.filter((id) => id !== listingId)
-      : [...current, listingId]);
-  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 animate-fade-in">
@@ -1092,7 +1004,7 @@ export function AdminPage() {
           )}
         >
           <Package className="h-4 w-4" aria-hidden="true" />
-          Listings
+          Listing Actions
         </button>
         <button
           type="button"
@@ -1191,7 +1103,6 @@ export function AdminPage() {
                 ['Content moderators', adminSummary.moderator_accounts],
                 ['Restricted / suspended', adminSummary.restricted_accounts + adminSummary.suspended_accounts],
                 ['Active listings', adminSummary.active_listings],
-                ['Pending review', adminSummary.pending_listings],
                 ['Temporarily hidden', adminSummary.temporarily_hidden_listings],
                 ['Active auctions', adminSummary.active_auctions],
                 ['Auction payments due', adminSummary.pending_auction_payments],
@@ -1291,12 +1202,7 @@ export function AdminPage() {
       )}
 
       {/* Stats */}
-      {activeSection === 'listings' && <div className="mb-6 grid grid-cols-3 gap-4">
-        <div className="card p-4 text-center">
-          <Clock className="w-6 h-6 text-terracotta-500 mx-auto mb-2" />
-          <p className="text-2xl font-serif font-bold text-ink-900">{pendingCount}</p>
-          <p className="text-xs text-ink-500">Pending Review</p>
-        </div>
+      {activeSection === 'listings' && <div className="mb-6 grid grid-cols-2 gap-4">
         <div className="card p-4 text-center">
           <CheckCircle2 className="w-6 h-6 text-sage-600 mx-auto mb-2" />
           <p className="text-2xl font-serif font-bold text-ink-900">{listings.filter((l) => l.moderation_status === 'approved').length}</p>
@@ -1314,7 +1220,7 @@ export function AdminPage() {
           <div>
             <h2 className="text-lg font-semibold text-ink-900">Account Roles</h2>
             <p className="mt-1 text-xs text-ink-500">
-              Content moderators can review listings and content reports. Sellers invite, link, and assign their own drivers; administrators cannot create courier accounts or dispatch deliveries.
+              Content moderators review reports and apply follow-up listing actions. Sellers invite, link, and assign their own drivers; administrators cannot create courier accounts or dispatch deliveries.
             </p>
           </div>
           {accountMessage && (
@@ -1428,7 +1334,6 @@ export function AdminPage() {
       <div className="mb-4 flex flex-col sm:flex-row gap-3">
         <div className="flex gap-1 p-1 bg-ink-50 rounded-lg">
           {([
-            { key: 'pending_review' as const, label: 'Pending' },
             { key: 'approved' as const, label: 'Approved' },
             { key: 'rejected' as const, label: 'Rejected' },
             { key: 'temporarily_hidden' as const, label: 'Temporarily Hidden' },
@@ -1486,22 +1391,13 @@ export function AdminPage() {
           </label>
         </div>
       )}
+      <p className="mb-4 rounded-lg bg-ink-50 p-3 text-xs text-ink-600">
+        Seller listings are published automatically. Use Reports &amp; Escalations for suspected prohibited items; these controls are for follow-up moderation.
+      </p>
       {listingLoadError && (
         <p role="alert" className="mb-4 rounded-lg bg-terracotta-50 p-3 text-xs text-terracotta-700">
           {listingLoadError}
         </p>
-      )}
-
-      {bulkMessage && (
-        <div className={cn(
-          'mb-4 p-3 rounded-lg text-sm flex items-center gap-2',
-          bulkMessage.success ? 'bg-sage-50 text-sage-700' : 'bg-terracotta-50 text-terracotta-700',
-        )}>
-          {bulkMessage.success
-            ? <CheckCircle2 className="w-4 h-4 shrink-0" />
-            : <AlertCircle className="w-4 h-4 shrink-0" />}
-          {bulkMessage.text}
-        </div>
       )}
 
       {/* Listings */}
@@ -1514,57 +1410,9 @@ export function AdminPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          {filter === 'pending_review' && pendingListings.length > 0 && (
-            <div className="card p-3 flex flex-col sm:flex-row sm:items-center gap-3">
-              <label className="flex items-center gap-2 text-sm text-ink-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={allPendingSelected}
-                  onChange={(event) => setSelectedIds(
-                    event.target.checked ? pendingListings.map((listing) => listing.id) : [],
-                  )}
-                  disabled={actionLoading !== null}
-                  className="w-4 h-4 rounded border-ink-300 text-terracotta-500 focus:ring-terracotta-400"
-                />
-                Select all {pendingListings.length} pending listings on this page
-              </label>
-              <span className="text-xs text-ink-500 sm:ml-auto">
-                {selectedPendingCount} selected
-              </span>
-              <button
-                onClick={() => moderateSelected('approve')}
-                disabled={selectedPendingCount === 0 || actionLoading !== null}
-                className="btn-primary text-xs px-3 py-2 flex items-center justify-center gap-1 disabled:opacity-50"
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                {actionLoading === 'bulk' ? 'Processing...' : `Approve Selected (${selectedPendingCount})`}
-              </button>
-              <button
-                onClick={() => {
-                  setRejectModal({ listingId: null, listingTitle: `${selectedPendingCount} selected listings` });
-                  setRejectReason('');
-                }}
-                disabled={selectedPendingCount === 0 || actionLoading !== null}
-                className="btn-secondary text-xs px-3 py-2 flex items-center justify-center gap-1 disabled:opacity-50"
-              >
-                <XCircle className="w-3.5 h-3.5" />
-                Reject Selected
-              </button>
-            </div>
-          )}
           {listings.map((listing) => (
             <div key={listing.id} className="card p-4">
               <div className="flex items-start gap-4">
-                {filter === 'pending_review' && listing.moderation_status === 'pending_review' && (
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${listing.title}`}
-                    checked={selectedIds.includes(listing.id)}
-                    onChange={() => toggleListingSelection(listing.id)}
-                    disabled={actionLoading !== null}
-                    className="mt-1 w-4 h-4 shrink-0 rounded border-ink-300 text-terracotta-500 focus:ring-terracotta-400"
-                  />
-                )}
                 {/* Image */}
                 <div className="w-20 h-20 rounded-lg overflow-hidden bg-ink-100 shrink-0">
                   {listing.images && listing.images.length > 0 ? (
@@ -1656,52 +1504,6 @@ export function AdminPage() {
                   {/* Actions */}
                   <div className="flex flex-col items-start gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                    {listing.moderation_status === 'pending_review' && (
-                      <>
-                        <button
-                          onClick={() => approve(listing.id)}
-                          disabled={actionLoading === listing.id}
-                          className="btn-primary text-xs px-3 py-2 flex items-center gap-1"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {actionLoading === listing.id ? 'Processing...' : 'Approve'}
-                        </button>
-                        <button
-                          onClick={() => {
-                            setRejectModal({ listingId: listing.id, listingTitle: listing.title });
-                            setRejectReason('');
-                          }}
-                          disabled={actionLoading === listing.id}
-                          className="btn-secondary text-xs px-3 py-2 flex items-center gap-1"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          Reject
-                        </button>
-                      </>
-                    )}
-                    {listing.moderation_status === 'approved' && (
-                      <button
-                        onClick={() => {
-                          setRejectModal({ listingId: listing.id, listingTitle: listing.title });
-                          setRejectReason('');
-                        }}
-                        disabled={actionLoading === listing.id}
-                        className="btn-secondary text-xs px-3 py-2 flex items-center gap-1"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        Revoke
-                      </button>
-                    )}
-                    {listing.moderation_status === 'rejected' && (
-                      <button
-                        onClick={() => approve(listing.id)}
-                        disabled={actionLoading === listing.id}
-                        className="btn-primary text-xs px-3 py-2 flex items-center gap-1"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Approve Now
-                      </button>
-                    )}
                     <button
                       onClick={() => setSelectedListing(listing)}
                       className="text-xs text-ink-500 hover:text-ink-900 flex items-center gap-1 ml-auto"
@@ -2092,52 +1894,6 @@ export function AdminPage() {
       )}
       {isSystemAdmin && activeSection === 'transaction-complaints' && (
         <TransactionComplaintsAdminPanel refreshKey={transactionComplaintsRefresh} />
-      )}
-
-      {/* Reject modal */}
-      {rejectModal && (
-        <div className="fixed inset-0 z-[1000] bg-ink-950/50 flex items-center justify-center p-4" onClick={() => setRejectModal(null)}>
-          <div className="bg-cream rounded-xl shadow-xl max-w-md w-full p-6 animate-slide-down" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-lg bg-terracotta-100 flex items-center justify-center">
-                <XCircle className="w-5 h-5 text-terracotta-600" />
-              </div>
-              <div>
-                <h2 className="font-serif text-lg font-bold text-ink-900">
-                  {rejectModal.listingId ? 'Reject Listing' : 'Reject Selected Listings'}
-                </h2>
-                <p className="text-xs text-ink-500">{rejectModal.listingTitle}</p>
-              </div>
-            </div>
-            <p className="text-sm text-ink-600 mb-3">
-              Provide a reason for rejecting this listing. The seller will see this message.
-            </p>
-            <textarea
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="e.g. Item appears to be stolen goods. Please provide proof of ownership."
-              className="input-field min-h-[80px] resize-none mb-4"
-              autoFocus
-            />
-            <div className="flex gap-2">
-              <button
-                onClick={() => rejectModal.listingId
-                  ? reject(
-                    rejectModal.listingId,
-                    rejectReason.trim() || `Listing rejected by ${isSystemAdmin ? 'system administrator' : 'content moderator'}.`,
-                  )
-                  : moderateSelected('reject', rejectReason.trim())}
-                disabled={rejectModal.listingId
-                  ? actionLoading === rejectModal.listingId
-                  : actionLoading !== null || !rejectReason.trim()}
-                className="btn-primary flex-1"
-              >
-                {actionLoading !== null ? 'Processing...' : rejectModal.listingId ? 'Confirm Rejection' : 'Reject Selected'}
-              </button>
-              <button onClick={() => setRejectModal(null)} className="btn-secondary">Cancel</button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Detail modal */}

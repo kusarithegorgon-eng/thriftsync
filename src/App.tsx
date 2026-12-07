@@ -43,7 +43,7 @@ function RouteRenderer() {
     case 'browse':
       return <BrowsePage />;
     case 'listing':
-      return <ListingDetailPage listingId={route.id} />;
+      return <ListingDetailPage listingId={route.id} returnTo={route.returnTo} />;
     case 'boutique':
       return <BoutiquePage slug={route.slug} />;
     case 'auth':
@@ -77,7 +77,7 @@ function RouteRenderer() {
     case 'messages':
       return <MessagesPage listingId={route.listingId} conversationId={route.conversationId} />;
     case 'profile':
-      return <ProfilePage profileId={route.id} />;
+      return <ProfilePage profileId={route.id} returnTo={route.returnTo} />;
     case 'admin':
       return <AdminPage />;
     case 'legal':

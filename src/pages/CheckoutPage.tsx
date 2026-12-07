@@ -25,6 +25,9 @@ export function CheckoutPage() {
   const { navigate } = useRouter();
   const { user } = useAuth();
   const { items, total, clearCart, appliedVoucher, discountAmount, setAppliedVoucher, finalTotal } = useCart();
+  const selfOwnedItems = items.filter((item) => Boolean(
+    user?.id && item.listing.boutiques?.seller_id === user.id,
+  ));
   const [step, setStep] = useState<'shipping' | 'review' | 'complete'>('shipping');
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
@@ -247,10 +250,26 @@ export function CheckoutPage() {
     try {
       const { data: availableListings, error: availabilityError } = await supabase
         .from('listings')
-        .select('id, status, moderation_status')
+        .select('id, boutique_id, status, moderation_status')
         .in('id', items.map(({ listing }) => listing.id));
       if (availabilityError) {
         throw new Error(`Could not verify product availability: ${availabilityError.message}`);
+      }
+
+      const boutiqueIds = [...new Set((availableListings || []).map((listing) => listing.boutique_id))];
+      const { data: sellerRows, error: sellerError } = await supabase
+        .from('boutiques')
+        .select('id, seller_id')
+        .in('id', boutiqueIds);
+      if (sellerError) {
+        throw new Error(`Could not verify listing ownership: ${sellerError.message}`);
+      }
+      const sellerByBoutique = new Map((sellerRows || []).map((boutique) => [boutique.id, boutique.seller_id]));
+      const selfOwnedTitles = items
+        .filter(({ listing }) => sellerByBoutique.get(listing.boutique_id) === user.id)
+        .map(({ listing }) => listing.title);
+      if (selfOwnedTitles.length > 0) {
+        throw new Error(`You are the seller of ${selfOwnedTitles.join(', ')}. Self-purchasing is disabled.`);
       }
 
       const availableListingIds = new Set(
@@ -407,6 +426,22 @@ export function CheckoutPage() {
       </button>
 
       <h1 className="font-serif text-2xl font-bold text-ink-900 mb-6">Checkout</h1>
+      {selfOwnedItems.length > 0 && (
+        <div className="mb-5 space-y-2 rounded-lg bg-ink-50 p-3 text-xs text-ink-600">
+          {selfOwnedItems.map((item) => (
+            <p key={item.listing.id} className="flex flex-wrap items-center gap-2">
+              <span>You are the seller of this item. Self-purchasing and self-bidding are disabled.</span>
+              <button
+                type="button"
+                onClick={() => navigate({ name: 'sell', listingId: item.listing.id })}
+                className="font-medium text-ink-800 underline"
+              >
+                Edit Listing
+              </button>
+            </p>
+          ))}
+        </div>
+      )}
 
       <div className="flex items-center gap-2 mb-8">
         <StepDot active={step === 'shipping'} done={step === 'review'} label="Shipping" />
@@ -661,6 +696,15 @@ export function CheckoutPage() {
                       <p className="text-sm font-medium text-ink-900 line-clamp-1">{item.listing.title}</p>
                       {item.listing.boutiques && <p className="text-xs text-ink-500">{item.listing.boutiques.name}</p>}
                       <p className="text-sm font-semibold text-ink-900 mt-1">{formatPrice(Number(item.listing.price))}</p>
+                      {user?.id && item.listing.boutiques?.seller_id === user.id && (
+                        <button
+                          type="button"
+                          onClick={() => navigate({ name: 'sell', listingId: item.listing.id })}
+                          className="mt-1 text-xs font-medium text-ink-700 underline"
+                        >
+                          Edit Listing
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -751,7 +795,7 @@ export function CheckoutPage() {
 
               <div className="flex gap-2">
                 <button onClick={() => setStep('shipping')} className="btn-secondary flex-1">Edit</button>
-                <button onClick={handlePlaceOrder} disabled={processing} className="btn-terracotta flex-1 py-3">
+                <button onClick={handlePlaceOrder} disabled={processing || selfOwnedItems.length > 0} className="btn-terracotta flex-1 py-3">
                   {processing
                     ? paymentMode === 'cash_on_delivery'
                       ? 'Placing order…'

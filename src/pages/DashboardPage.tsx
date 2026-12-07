@@ -11,6 +11,7 @@ import { SellerKycModal } from '@/components/SellerKycModal';
 import { OrderComplaintAction } from '@/components/OrderComplaintAction';
 import { SellerLocalPickupConfirmation } from '@/components/SellerLocalPickupConfirmation';
 import { SellerSalesCsvExport } from '@/components/SellerSalesCsvExport';
+import { BoutiqueOperatingHoursFields, DEFAULT_STORE_HOURS } from '@/components/BoutiqueOperatingHoursFields';
 
 const SELLER_ORDER_PAGE_SIZE = 10;
 
@@ -96,6 +97,37 @@ export function DashboardPage() {
   const [moderationNoticeError, setModerationNoticeError] = useState<string | null>(null);
   const [editingSellerProfile, setEditingSellerProfile] = useState(false);
   const [sellerKycModalOpen, setSellerKycModalOpen] = useState(false);
+  const [boutiqueOperatingHours, setBoutiqueOperatingHours] = useState<Record<string, string>>(DEFAULT_STORE_HOURS);
+  const [hoursSaving, setHoursSaving] = useState(false);
+  const [hoursError, setHoursError] = useState<string | null>(null);
+  const [hoursSaved, setHoursSaved] = useState(false);
+
+  useEffect(() => {
+    if (boutique) {
+      setBoutiqueOperatingHours({
+        ...DEFAULT_STORE_HOURS,
+        ...(boutique.operating_hours || {}),
+      });
+    }
+  }, [boutique]);
+
+  async function saveOperatingHours() {
+    if (!boutique) return;
+    setHoursSaving(true);
+    setHoursError(null);
+    setHoursSaved(false);
+    const { error } = await supabase
+      .from('boutiques')
+      .update({ operating_hours: boutiqueOperatingHours })
+      .eq('id', boutique.id);
+    if (error) {
+      setHoursError(error.message);
+    } else {
+      setBoutique({ ...boutique, operating_hours: boutiqueOperatingHours });
+      setHoursSaved(true);
+    }
+    setHoursSaving(false);
+  }
 
   const loadSellerCouriers = useCallback(async () => {
     if (!user) {
@@ -610,6 +642,26 @@ export function DashboardPage() {
         <StatCard icon={<Eye className="w-5 h-5" />} label="Total Views" value={String(totalViews)} color="gold" />
         <StatCard icon={<TrendingUp className="w-5 h-5" />} label="Completion Rate" value={`${completionRate}%`} color="terracotta" />
       </div>
+
+      <section className="card mb-6 p-4">
+        <div className="mb-3">
+          <h2 className="text-sm font-medium text-ink-900">Boutique operating hours</h2>
+          <p className="mt-1 text-xs text-ink-500">Manage weekly hours separately from your product listings. Thrift Crawl visitors use these to plan arrival times.</p>
+        </div>
+        <BoutiqueOperatingHoursFields
+          hours={boutiqueOperatingHours}
+          onChange={(hours) => {
+            setHoursSaved(false);
+            setBoutiqueOperatingHours(hours);
+          }}
+        />
+        <div className="mt-3 flex items-center justify-between gap-3">
+          {hoursError ? <p role="alert" className="text-xs text-terracotta-600">{hoursError}</p> : hoursSaved ? <p className="text-xs text-sage-700">Hours saved.</p> : <span />}
+          <button type="button" onClick={() => void saveOperatingHours()} disabled={hoursSaving} className="btn-secondary shrink-0 text-xs">
+            {hoursSaving ? 'Saving…' : 'Save hours'}
+          </button>
+        </div>
+      </section>
 
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
         <section className="card p-4">

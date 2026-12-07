@@ -19,6 +19,9 @@ verify_jwt = false
 [functions.verify-seller-kyc]
 verify_jwt = false
 
+[functions.identify-product-vision]
+verify_jwt = true
+
 [auth.email]
 enable_signup = true
 enable_confirmations = true

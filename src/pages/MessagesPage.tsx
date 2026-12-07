@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, MessageCircle, Send, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, MapPin, MessageCircle, Send, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { useRouter } from '@/lib/router';
 import { getMessageSafetyError } from '@/lib/messageSafety';
 import { supabase, type Conversation, type Listing, type Message } from '@/lib/supabase';
-import { formatPrice, formatTimeAgo } from '@/lib/utils';
+import { formatPrice, formatTimeAgo, isWithinCebu } from '@/lib/utils';
+import { CebuMap } from '@/components/CebuMap';
 import { MessageReportButton } from '@/components/MessageReportButton';
 
 type ConversationSummary = Conversation & {
@@ -14,6 +15,31 @@ type ConversationSummary = Conversation & {
 };
 
 const ESCROW_WARNING = 'Keep all payments inside ThriftSync to stay protected by our Escrow Vault and Admin Dispute Guarantee.';
+const LOCATION_MESSAGE_PREFIX = 'THRIFTSYNC_LOCATION_V1:';
+
+type MeetingLocation = { lat: number; lng: number; label: string };
+
+function encodeLocationMessage(location: MeetingLocation): string {
+  return `${LOCATION_MESSAGE_PREFIX}${JSON.stringify(location)}`;
+}
+
+function parseLocationMessage(body: string): MeetingLocation | null {
+  if (!body.startsWith(LOCATION_MESSAGE_PREFIX)) return null;
+  try {
+    const location = JSON.parse(body.slice(LOCATION_MESSAGE_PREFIX.length)) as Partial<MeetingLocation>;
+    if (
+      typeof location.lat !== 'number'
+      || typeof location.lng !== 'number'
+      || !Number.isFinite(location.lat)
+      || !Number.isFinite(location.lng)
+      || !isWithinCebu(location.lat, location.lng)
+      || typeof location.label !== 'string'
+    ) return null;
+    return { lat: location.lat, lng: location.lng, label: location.label };
+  } catch {
+    return null;
+  }
+}
 
 export function MessagesPage({
   listingId,
@@ -32,6 +58,10 @@ export function MessagesPage({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listingOrderStatus, setListingOrderStatus] = useState<string | null>(null);
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+  const [selectedLocation, setSelectedLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [locationLabel, setLocationLabel] = useState('');
+  const [locationError, setLocationError] = useState<string | null>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -189,6 +219,45 @@ export function MessagesPage({
     setSending(false);
   }
 
+  async function sendLocation() {
+    if (!user || !activeConversation || !selectedLocation || sending) return;
+    if (!isWithinCebu(selectedLocation.lat, selectedLocation.lng)) {
+      setLocationError('Choose a meeting point within Cebu.');
+      return;
+    }
+
+    const locationMessage = encodeLocationMessage({
+      ...selectedLocation,
+      label: locationLabel.trim(),
+    });
+    const safetyError = getMessageSafetyError(locationMessage);
+    if (safetyError) {
+      setLocationError(safetyError);
+      return;
+    }
+
+    setSending(true);
+    setLocationError(null);
+    const receiverId = user.id === activeConversation.buyer_id
+      ? activeConversation.seller_id
+      : activeConversation.buyer_id;
+    const { error: sendError } = await supabase.from('messages').insert({
+      conversation_id: activeConversation.id,
+      listing_id: activeConversation.listing_id,
+      sender_id: user.id,
+      receiver_id: receiverId,
+      body: locationMessage,
+    });
+    if (sendError) {
+      setLocationError(sendError.message);
+    } else {
+      setLocationPickerOpen(false);
+      setSelectedLocation(null);
+      setLocationLabel('');
+    }
+    setSending(false);
+  }
+
   function getListingStatus(conversation: ConversationSummary) {
     if (conversation.listing?.listing_type === 'auction' && conversation.listing.status === 'active') return 'Auction Live';
     const status = conversation.id === activeId ? listingOrderStatus : null;
@@ -287,19 +356,62 @@ export function MessagesPage({
               <div ref={messageListRef} className="flex-1 space-y-3 overflow-y-auto p-4">
                 {messages.length === 0 ? (
                   <p className="py-8 text-center text-sm text-ink-400">Start the conversation with a question about this listing.</p>
-                ) : messages.map((message) => (
-                  <div key={message.id} className={`flex ${message.sender_id === user.id ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${message.sender_id === user.id ? 'bg-ink-900 text-white' : 'bg-ink-100 text-ink-900'}`}>
-                      <p className="whitespace-pre-wrap break-words text-sm">{message.body}</p>
-                      <p className={`mt-1 text-[9px] ${message.sender_id === user.id ? 'text-white/60' : 'text-ink-400'}`}>{formatTimeAgo(message.created_at)}</p>
-                      {message.sender_id !== user.id && (
-                        <MessageReportButton messageId={message.id} source="marketplace" />
-                      )}
+                ) : messages.map((message) => {
+                  const location = parseLocationMessage(message.body);
+                  return (
+                    <div key={message.id} className={`flex ${message.sender_id === user.id ? 'justify-end' : 'justify-start'}`}>
+                      <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${message.sender_id === user.id ? 'bg-ink-900 text-white' : 'bg-ink-100 text-ink-900'}`}>
+                        {location ? (
+                          <div className="min-w-52">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold">
+                              <MapPin className="h-4 w-4 shrink-0" />
+                              {location.label || 'Meeting location'}
+                            </p>
+                            <p className={`mt-1 text-[10px] ${message.sender_id === user.id ? 'text-white/70' : 'text-ink-500'}`}>
+                              {location.lat.toFixed(5)}, {location.lng.toFixed(5)}
+                            </p>
+                            <a
+                              href={`https://www.google.com/maps/search/?api=1&query=${location.lat},${location.lng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`mt-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${
+                                message.sender_id === user.id
+                                  ? 'bg-white/15 text-white hover:bg-white/25'
+                                  : 'bg-white text-ink-800 hover:bg-ink-50'
+                              }`}
+                            >
+                              <MapPin className="h-3.5 w-3.5" /> Open in Google Maps
+                            </a>
+                          </div>
+                        ) : (
+                          <p className="whitespace-pre-wrap break-words text-sm">{message.body}</p>
+                        )}
+                        <p className={`mt-1 text-[9px] ${message.sender_id === user.id ? 'text-white/60' : 'text-ink-400'}`}>{formatTimeAgo(message.created_at)}</p>
+                        {message.sender_id !== user.id && (
+                          <MessageReportButton messageId={message.id} source="marketplace" />
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               <form onSubmit={sendMessage} className="flex items-end gap-2 border-t border-ink-100 p-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setLocationError(null);
+                    setLocationPickerOpen(true);
+                    setSelectedLocation(null);
+                    setLocationLabel('');
+                  }}
+                  disabled={sending}
+                  aria-label="Share a meeting location"
+                  title="Share a meeting location"
+                  className="btn-secondary inline-flex h-11 w-11 shrink-0 items-center justify-center p-0 disabled:opacity-50"
+                >
+                  <MapPin className="h-4 w-4" />
+                </button>
                 <textarea
                   value={body}
                   onChange={(event) => {
@@ -320,6 +432,81 @@ export function MessagesPage({
           )}
         </section>
       </div>
+      {locationPickerOpen && (
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-ink-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="meeting-location-title"
+          onClick={() => setLocationPickerOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-cream p-5 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div>
+                <h2 id="meeting-location-title" className="font-serif text-lg font-bold text-ink-900">Share a meeting pin</h2>
+                <p className="mt-1 text-xs text-ink-500">Tap the map to choose a Cebu meeting point. The pin will be shared with this conversation.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLocationPickerOpen(false)}
+                aria-label="Close location picker"
+                className="rounded-lg p-2 text-ink-500 hover:bg-ink-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <CebuMap
+              pickupLat={selectedLocation?.lat}
+              pickupLng={selectedLocation?.lng}
+              pickupLabel={locationLabel.trim() || 'Meeting location'}
+              onMapClick={(lat, lng) => {
+                if (!isWithinCebu(lat, lng)) {
+                  setLocationError('Meeting pins must be within Cebu.');
+                  return;
+                }
+                setLocationError(null);
+                setSelectedLocation({ lat, lng });
+              }}
+              interactive
+              height="320px"
+            />
+            {selectedLocation ? (
+              <p className="mt-2 text-xs text-ink-500">
+                Selected pin: {selectedLocation.lat.toFixed(5)}, {selectedLocation.lng.toFixed(5)}
+              </p>
+            ) : (
+              <p className="mt-2 text-xs text-ink-500">Select a point on the map to place the pin.</p>
+            )}
+            <label className="mt-3 block">
+              <span className="mb-1 block text-xs font-medium text-ink-700">Meeting place name (optional)</span>
+              <input
+                value={locationLabel}
+                onChange={(event) => setLocationLabel(event.target.value.slice(0, 100))}
+                placeholder="For example, Ayala Center Cebu"
+                maxLength={100}
+                className="input-field text-sm"
+              />
+            </label>
+            {locationError && <p role="alert" className="mt-2 text-xs text-terracotta-700">{locationError}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setLocationPickerOpen(false)} className="btn-secondary text-sm">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void sendLocation()}
+                disabled={!selectedLocation || sending}
+                className="btn-primary inline-flex items-center gap-2 text-sm disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" /> {sending ? 'Sharing…' : 'Share pin'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

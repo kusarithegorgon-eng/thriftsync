@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Gavel, Heart, BadgeCheck, MapPin, MessageCircle, Shield, Truck, Leaf, ChevronRight, AlertCircle, TrendingDown, Zap, ArrowLeftRight } from 'lucide-react';
+import { ArrowLeft, Gavel, Heart, BadgeCheck, MapPin, MessageCircle, Shield, Truck, Leaf, ChevronRight, AlertCircle, TrendingDown, Zap, ArrowLeftRight } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { useCart } from '@/lib/cart';
@@ -9,7 +9,7 @@ import { ListingCard } from '@/components/ListingCard';
 import { AuctionBidPanel } from '@/components/AuctionBidPanel';
 import { ReportSubmissionModal } from '@/components/ReportSubmissionModal';
 
-export function ListingDetailPage({ listingId }: { listingId: string }) {
+export function ListingDetailPage({ listingId, returnTo }: { listingId: string; returnTo?: 'trades' }) {
   const { navigate } = useRouter();
   const { user } = useAuth();
   const { addToCart, buyNow } = useCart();
@@ -273,13 +273,19 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-20 text-center">
         <p className="text-ink-500 mb-4">This listing could not be found.</p>
-        <button onClick={() => navigate({ name: 'browse' })} className="btn-primary">Back to Browse</button>
+        <button
+          onClick={() => navigate(returnTo === 'trades' ? { name: 'trades' } : { name: 'browse' })}
+          className="btn-primary"
+        >
+          {returnTo === 'trades' ? 'Back to Barter' : 'Back to Browse'}
+        </button>
       </div>
     );
   }
 
   const isAuction = listing.listing_type === 'auction';
   const isDutch = isAuction && listing.auction_mode === 'DUTCH';
+  const isListingSeller = Boolean(user?.id && boutique?.seller_id === user.id);
   const auctionActive = isAuctionActive(listing);
   const currentBid = Number(listing.current_bid ?? (bids.length > 0 ? bids[0].amount : listing.price));
 
@@ -301,6 +307,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
       navigate({ name: 'auth' });
       return;
     }
+    if (boutique?.seller_id === user.id) return;
 
     setClaiming(true);
     setClaimError(null);
@@ -327,7 +334,8 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
       navigate({ name: 'auth' });
       return;
     }
-    if (!listing || !boutique || listing.listing_type !== 'fixed' || listing.status !== 'active') return;
+    if (!listing || !boutique || boutique.seller_id === user.id
+      || listing.listing_type !== 'fixed' || listing.status !== 'active') return;
     buyNow({
       ...listing,
       boutiques: {
@@ -348,6 +356,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
       navigate({ name: 'auth' });
       return;
     }
+    if (boutique?.seller_id === user.id) return;
     navigate({ name: 'trades', listingId: listing!.id });
   }
 
@@ -356,7 +365,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
       navigate({ name: 'auth' });
       return;
     }
-    if (!listing) return;
+    if (!listing || boutique?.seller_id === user.id) return;
     addToCart({
       ...listing,
       boutiques: boutique ? {
@@ -374,6 +383,15 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 animate-fade-in">
+      {returnTo === 'trades' && (
+        <button
+          type="button"
+          onClick={() => navigate({ name: 'trades' })}
+          className="mb-4 inline-flex items-center gap-2 text-sm text-ink-500 hover:text-ink-900"
+        >
+          <ArrowLeft className="h-4 w-4" /> Back to Barter
+        </button>
+      )}
       {/* Breadcrumb */}
       <div className="flex items-center gap-2 text-xs text-ink-500 mb-6">
         <button onClick={() => navigate({ name: 'home' })} className="hover:text-ink-900">Home</button>
@@ -519,6 +537,18 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
 
           {/* Price / Bid section */}
           <div className="card p-5 mb-5">
+            {isListingSeller && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-ink-50 p-3 text-xs text-ink-600">
+                <span>You are the seller of this item. Self-purchasing and self-bidding are disabled.</span>
+                <button
+                  type="button"
+                  onClick={() => navigate({ name: 'sell', listingId: listing.id })}
+                  className="shrink-0 font-medium text-ink-800 underline"
+                >
+                  Edit Listing
+                </button>
+              </div>
+            )}
             {isAuction && !isDutch ? (
               <>
                 {/* English Auction */}
@@ -584,7 +614,7 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
                   </div>
                 </div>
 
-                {auctionActive && (
+                {auctionActive && !isListingSeller && (
                   <div className="space-y-3">
                     <button
                       onClick={handleClaimDutch}
@@ -612,10 +642,12 @@ export function ListingDetailPage({ listingId }: { listingId: string }) {
                     <p className="text-xs text-ink-500 uppercase tracking-wide mb-1">Price</p>
                     <p className="font-serif text-3xl font-bold text-ink-900">{formatPrice(Number(listing.price))}</p>
                   </div>
-                  <div className="flex gap-2">
-                    <button onClick={handleAddToCart} className="btn-secondary">Add to Cart</button>
-                    <button onClick={handleBuyNow} className="btn-primary">Buy Now</button>
-                  </div>
+                  {!isListingSeller && (
+                    <div className="flex gap-2">
+                      <button onClick={handleAddToCart} className="btn-secondary">Add to Cart</button>
+                      <button onClick={handleBuyNow} className="btn-primary">Buy Now</button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div>

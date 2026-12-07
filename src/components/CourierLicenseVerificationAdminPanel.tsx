@@ -8,7 +8,7 @@ type Submission = {
   document_type: 'drivers_license';
   document_path: string | null;
   status: 'pending' | 'needs_review' | 'failed' | 'approved' | 'rejected';
-  verification_method: 'manual' | 'smile_id';
+  verification_method: 'manual' | 'smile_id' | 'groq_vision';
   provider_job_id: string | null;
   provider_status: string | null;
   provider_reason: string | null;
@@ -235,7 +235,11 @@ export function CourierLicenseVerificationAdminPanel() {
                     Driver’s license · Submitted {new Date(submission.submitted_at).toLocaleString()}
                   </p>
                   <p className="text-xs text-ink-500">
-                    Verification: {submission.verification_method === 'smile_id' ? 'Smile ID automated check' : 'Manual upload'}
+                    Verification: {submission.verification_method === 'groq_vision'
+                      ? 'Automated image check'
+                      : submission.verification_method === 'smile_id'
+                        ? 'Automated check'
+                        : 'Manual upload'}
                   </p>
                   <span className={`inline-flex rounded-full px-2 py-1 text-[10px] font-medium ${
                     submission.status === 'approved' ? 'bg-sage-50 text-sage-700'
@@ -245,21 +249,8 @@ export function CourierLicenseVerificationAdminPanel() {
                   }`}>
                     {submission.status}
                   </span>
-                  {submission.verification_method === 'smile_id' && (
-                    <p className="text-xs text-ink-600">
-                      Provider result: {submission.provider_status || 'waiting'}
-                      {submission.provider_reason ? ` · ${submission.provider_reason}` : ''}
-                      {submission.name_match !== null ? ` · Name match: ${submission.name_match ? 'yes' : 'no'}` : ''}
-                      {submission.verified_id_type ? ` · Document: ${submission.verified_id_type} (${submission.verified_country || 'country unconfirmed'})` : ''}
-                    </p>
-                  )}
-                  {submission.provider_job_id && (
-                    <p className="text-xs text-ink-600">
-                      Smile ID job: {submission.provider_job_id}{' '}
-                      <a href="https://portal.usesmileid.com" target="_blank" rel="noreferrer" className="text-terracotta-700 underline">
-                        Open provider dashboard
-                      </a>
-                    </p>
+                  {submission.provider_reason && (
+                    <p className="text-xs text-ink-600">Check result: {submission.provider_reason}</p>
                   )}
                   {submission.verified_expires_on && (
                     <p className="text-xs text-ink-600">
@@ -313,12 +304,12 @@ export function CourierLicenseVerificationAdminPanel() {
                   )}
                   {submission.review_note && <p className="text-xs text-ink-600">Previous review: {submission.review_note}</p>}
                 </div>
-                {submission.status === 'pending' && submission.verification_method === 'smile_id' && (
+                {submission.status === 'pending' && submission.verification_method === 'groq_vision' && (
                   <p className="w-full text-xs text-ink-500 md:max-w-sm">
-                    Smile ID is processing this submission. The browser does not approve identity checks; refresh after the signed provider result arrives.
+                    The automated check is processing this submission.
                   </p>
                 )}
-                {submission.status === 'failed' && submission.verification_method === 'smile_id' && (
+                {submission.status === 'failed' && (
                   <p className="w-full text-xs text-terracotta-700 md:max-w-sm">
                     Automated verification failed. The courier can retry or use the manual-review fallback.
                   </p>

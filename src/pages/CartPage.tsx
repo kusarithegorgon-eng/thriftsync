@@ -1,11 +1,17 @@
 import { Trash2, ShoppingBag, ArrowRight, Shield } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useCart } from '@/lib/cart';
+import { useAuth } from '@/lib/auth';
 import { formatPrice } from '@/lib/utils';
 
 export function CartPage() {
   const { navigate } = useRouter();
+  const { user } = useAuth();
   const { items, removeFromCart, total, clearCart } = useCart();
+  const isSellerOf = (item: typeof items[number]) => Boolean(
+    user?.id && item.listing.boutiques?.seller_id === user.id,
+  );
+  const hasSelfOwnedItems = items.some(isSellerOf);
 
   if (items.length === 0) {
     return (
@@ -47,6 +53,18 @@ export function CartPage() {
                   <p className="text-xs text-ink-500 mt-0.5">{item.listing.boutiques.name}</p>
                 )}
                 <p className="text-lg font-semibold text-ink-900 mt-2">{formatPrice(Number(item.listing.price))}</p>
+                {isSellerOf(item) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-500">
+                    <span>You are the seller of this item. Self-purchasing and self-bidding are disabled.</span>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ name: 'sell', listingId: item.listing.id })}
+                      className="font-medium text-ink-700 underline"
+                    >
+                      Edit Listing
+                    </button>
+                  </div>
+                )}
                 <button
                   onClick={() => removeFromCart(item.listing.id)}
                   className="text-xs text-ink-400 hover:text-terracotta-600 transition-colors flex items-center gap-1 mt-2"
@@ -87,10 +105,16 @@ export function CartPage() {
 
             <button
               onClick={() => navigate({ name: 'checkout' })}
-              className="w-full btn-primary mt-4 py-3 flex items-center justify-center gap-2"
+              disabled={hasSelfOwnedItems}
+              className="w-full btn-primary mt-4 py-3 flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Proceed to Checkout <ArrowRight className="w-4 h-4" />
             </button>
+            {hasSelfOwnedItems && (
+              <p role="status" className="mt-2 text-center text-xs text-ink-500">
+                Remove your own listings before checking out.
+              </p>
+            )}
 
             <div className="flex items-center gap-1.5 mt-3 text-xs text-ink-400 justify-center">
               <Shield className="w-3.5 h-3.5" /> Escrow-protected transaction

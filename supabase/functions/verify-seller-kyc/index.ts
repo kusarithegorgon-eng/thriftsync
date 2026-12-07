@@ -11,6 +11,7 @@ const allowedMimeTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const allowedIdTypes = new Set([
   "PhilSys National ID",
   "Driver License",
+  "LTO Driver's License",
   "UMID",
   "Passport",
   "Postal ID",
@@ -25,6 +26,7 @@ type ModelAssessment = {
   id_type: string;
   extracted_full_name: string;
   is_expired: boolean;
+  expiry_date: string | null;
   is_clear_and_authentic: boolean;
   confidence_score: number;
 };
@@ -74,6 +76,7 @@ function validateAssessment(value: unknown): ModelAssessment {
     || typeof value.id_type !== "string"
     || typeof value.extracted_full_name !== "string"
     || typeof value.is_expired !== "boolean"
+    || (value.expiry_date !== null && typeof value.expiry_date !== "string")
     || typeof value.is_clear_and_authentic !== "boolean"
     || typeof value.confidence_score !== "number"
     || !Number.isFinite(value.confidence_score)
@@ -86,6 +89,7 @@ function validateAssessment(value: unknown): ModelAssessment {
     id_type: value.id_type.slice(0, 100),
     extracted_full_name: value.extracted_full_name.slice(0, 200),
     is_expired: value.is_expired,
+    expiry_date: typeof value.expiry_date === "string" ? value.expiry_date.slice(0, 20) : null,
     is_clear_and_authentic: value.is_clear_and_authentic,
     confidence_score: value.confidence_score,
   };
@@ -103,10 +107,11 @@ Return only a JSON object with exactly these fields:
   "id_type": string,
   "extracted_full_name": string,
   "is_expired": boolean,
+  "expiry_date": string | null,
   "is_clear_and_authentic": boolean,
   "confidence_score": number
 }
-Recognized Philippine government IDs are PhilSys National ID, LTO Driver's License, UMID, Passport, Postal ID, and PRC ID. Reject school IDs, company badges, selfies, blank/random images, and non-Philippine IDs. For an unreadable name return an empty string. Set is_expired true only when an expiration date is visibly present and past. Mark is_clear_and_authentic false for blurry, glary, cropped, or obvious screen-recapture/photocopy images. Confidence must be from 0 to 100. Do not include an ID number or any additional fields.`;
+Recognized Philippine government IDs are PhilSys National ID, LTO Driver's License, UMID, Passport, Postal ID, and PRC ID. Reject school IDs, company badges, selfies, blank/random images, and non-Philippine IDs. For an unreadable name return an empty string. Set is_expired true only when an expiration date is visibly present and past. Return expiry_date as YYYY-MM-DD when a valid future expiration date is visibly present, otherwise null. Mark is_clear_and_authentic false for blurry, glary, cropped, or obvious screen-recapture/photocopy images. Confidence must be from 0 to 100. Do not include an ID number or any additional fields.`;
 
 async function callGroq(
   apiKey: string,
@@ -277,6 +282,135 @@ Deno.serve(async (req: Request) => {
   } catch {
     return jsonResponse({ error: "Request body must be valid JSON." }, 400);
   }
+  const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  if (isRecord(requestBody) && requestBody.role === "courier") {
+    const courierId = requestBody.userId;
+    const courierStoragePath = requestBody.storagePath;
+    const expectedFullName = requestBody.expectedFullName;
+    if (courierId !== userData.user.id
+      || typeof courierStoragePath !== "string"
+      || !/^[/]?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|jpeg|png|webp)$/i.test(courierStoragePath)
+      || typeof expectedFullName !== "string"
+      || !expectedFullName.trim()) {
+      return jsonResponse({ error: "Invalid courier verification request." }, 400);
+    }
+    const normalizedStoragePath = courierStoragePath.replace(/^\/+/, "");
+    if (!normalizedStoragePath.startsWith(`${userData.user.id}/`)) {
+      return jsonResponse({ error: "The uploaded image must belong to the signed-in courier." }, 403);
+    }
+
+    const { data: profile, error: profileError } = await adminClient
+      .from("profiles")
+      .select("role, account_status")
+      .eq("id", userData.user.id)
+      .maybeSingle();
+    if (profileError || !profile || profile.role !== "courier" || profile.account_status !== "active") {
+      return jsonResponse({ error: "Only active courier accounts can submit a license check.", status: "rejected" }, 403);
+    }
+
+    let finalStatus: "approved" | "needs_review" | "rejected" = "needs_review";
+    let providerStatus: "clear" | "attention" | "block" = "attention";
+    let providerReason = "The driver license requires exception review.";
+    let verifiedExpiresOn: string | null = null;
+
+    try {
+      const { data: image, error: downloadError } = await adminClient.storage
+        .from("kyc-temp")
+        .download(normalizedStoragePath);
+      if (downloadError || !image) throw new Error("Uploaded image could not be inspected.");
+      if (!allowedMimeTypes.has(image.type.toLowerCase()) || image.size > maxImageBytes) {
+        finalStatus = "rejected";
+        providerStatus = "block";
+        providerReason = "Upload a JPG, PNG, or WebP image no larger than 8 MB.";
+      } else {
+        const bytes = new Uint8Array(await image.arrayBuffer());
+        const base64Image = bytesToBase64(bytes);
+        const dataUrl = `data:${image.type.toLowerCase()};base64,${base64Image}`;
+        const groqApiKey = Deno.env.get("GROQ_API_KEY");
+        const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
+        let assessment: ModelAssessment;
+        if (groqApiKey) assessment = await callGroq(groqApiKey, dataUrl);
+        else if (geminiApiKey) assessment = await callGemini(geminiApiKey, image.type.toLowerCase(), base64Image);
+        else throw new Error("No vision provider is configured.");
+
+        const idType = allowedIdTypes.has(assessment.id_type) ? assessment.id_type : null;
+        const nameMatch = compareNames(expectedFullName.trim(), assessment.extracted_full_name);
+        const expiryMatch = typeof assessment.expiry_date === "string"
+          ? /^(\d{4}-\d{2}-\d{2})$/.exec(assessment.expiry_date)?.[1]
+          : null;
+        if (!assessment.is_valid_ph_gov_id
+          || !idType
+          || !["Driver License", "LTO Driver's License"].includes(idType)) {
+          finalStatus = "rejected";
+          providerStatus = "block";
+          providerReason = "Document is not a recognized Philippine driver's license.";
+        } else if (assessment.is_expired || !expiryMatch || expiryMatch <= new Date().toISOString().slice(0, 10)) {
+          finalStatus = "rejected";
+          providerStatus = "block";
+          providerReason = "The driver's license appears to be expired or its expiry date could not be confirmed.";
+        } else if (!assessment.is_clear_and_authentic) {
+          finalStatus = "rejected";
+          providerStatus = "block";
+          providerReason = "Document is blurry, glary, cropped, or could not be confirmed as a clear original.";
+        } else if (nameMatch === "none") {
+          finalStatus = "rejected";
+          providerStatus = "block";
+          providerReason = "The name on the driver's license did not match the registered name.";
+        } else if (nameMatch === "partial" || assessment.confidence_score < 85) {
+          finalStatus = "needs_review";
+          providerStatus = "attention";
+          providerReason = "The driver's license requires an exception review.";
+        } else {
+          finalStatus = "approved";
+          providerStatus = "clear";
+          providerReason = "Automated driver's license checks passed.";
+          verifiedExpiresOn = expiryMatch;
+        }
+      }
+    } catch (error) {
+      finalStatus = "needs_review";
+      providerStatus = "attention";
+      providerReason = "Automated inspection could not be completed; an exception review is required.";
+    }
+
+    const { error: cleanupError } = await adminClient.storage
+      .from("kyc-temp")
+      .remove([normalizedStoragePath]);
+    if (cleanupError) {
+      console.error("Courier KYC temporary image cleanup failed:", cleanupError.message);
+      return jsonResponse({ error: "The uploaded license could not be securely deleted; the result was not saved." }, 500);
+    }
+
+    if (finalStatus !== "needs_review") {
+      const { error: insertError } = await adminClient
+        .from("courier_license_submissions")
+        .insert({
+          courier_id: userData.user.id,
+          document_type: "drivers_license",
+          document_path: null,
+          verification_method: "groq_vision",
+          status: finalStatus,
+          provider_status: providerStatus,
+          provider_reason: providerReason,
+          document_confirmed: finalStatus === "approved",
+          verified_expires_on: verifiedExpiresOn,
+        });
+      if (insertError) {
+        console.error("Courier KYC result could not be saved:", insertError.message);
+        return jsonResponse({ error: "The verification result could not be saved." }, 500);
+      }
+    }
+
+    return jsonResponse({
+      status: finalStatus === "approved" ? "verified" : finalStatus === "needs_review" ? "manual_review" : "rejected",
+      reason: providerReason,
+      verifiedExpiresOn,
+    }, 200);
+  }
+
   const fileName = isRecord(requestBody) ? requestBody.fileName : null;
   if (typeof fileName !== "string"
     || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|jpeg|png|webp)$/i.test(fileName)) {
@@ -285,9 +419,6 @@ Deno.serve(async (req: Request) => {
 
   const sellerId = userData.user.id;
   const storagePath = `${sellerId}/${fileName}`;
-  const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
 
   let canRecordStatus = false;
   let finalStatus: KycStatus = "manual_review";

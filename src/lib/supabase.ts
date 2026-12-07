@@ -12,7 +12,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: { storageKey: supabaseAuthStorageKey },
 });
 export type Profile = {
-  id: string; role: 'buyer' | 'seller' | 'courier' | 'moderator' | 'admin'; display_name: string;
+  id: string; username: string; role: 'buyer' | 'seller' | 'courier' | 'moderator' | 'admin'; display_name: string;
   avatar_url: string | null; bio: string | null; default_lat: number | null;
   default_lng: number | null; default_barangay: string | null; is_banned: boolean;
   account_status: 'active' | 'restricted' | 'suspended';

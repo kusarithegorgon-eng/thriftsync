@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Upload, X, Camera, AlertTriangle, Check, Loader2, MapPin } from 'lucide-react';
 import { supabase, type Boutique, type ImageMetadata, type ImageAngle, type Listing } from '@/lib/supabase';
 import { resizeImage, CEBU_BARANGAYS, isWithinCebu, cn } from '@/lib/utils';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { FileDropzone } from '@/components/FileDropzone';
+import { BoutiqueOperatingHoursFields, DEFAULT_STORE_HOURS } from '@/components/BoutiqueOperatingHoursFields';
 
 type UploadedImage = {
   url: string;
@@ -12,6 +13,33 @@ type UploadedImage = {
   is_flaw: boolean;
   caption: string;
 };
+
+type ProductVisionSuggestions = {
+  suggestedTitle: string | null;
+  alternativeTitles: string[];
+  suggestedDescription: string | null;
+  detectedBrand: string | null;
+  matchedPagesCount: number;
+};
+
+async function compressVisionImage(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, 800 / bitmap.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas context is unavailable.');
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+    const separatorIndex = dataUrl.indexOf(',');
+    if (separatorIndex < 0) throw new Error('Could not encode the compressed image.');
+    return dataUrl.slice(separatorIndex + 1);
+  } finally {
+    bitmap.close();
+  }
+}
 
 const ANGLE_OPTIONS: { value: ImageAngle; label: string; required: boolean }[] = [
   { value: 'front', label: 'Front', required: true },
@@ -23,102 +51,39 @@ const ANGLE_OPTIONS: { value: ImageAngle; label: string; required: boolean }[] =
   { value: 'tag', label: 'Brand Tag', required: false },
 ];
 
-const STORE_HOUR_DAYS = [
-  { key: 'mon', label: 'Monday' },
-  { key: 'tue', label: 'Tuesday' },
-  { key: 'wed', label: 'Wednesday' },
-  { key: 'thu', label: 'Thursday' },
-  { key: 'fri', label: 'Friday' },
-  { key: 'sat', label: 'Saturday' },
-  { key: 'sun', label: 'Sunday' },
+const ERA_OPTIONS = [
+  'Silent / Mid-Century (1940s–1950s)',
+  'Baby Boomer / Retro (1960s–1970s)',
+  'Gen X / Classic Vintage (1980s–1990s)',
+  'Millennial / Y2K (1995–2005)',
+  'Gen Z / Archive (2000–2010)',
+  'Modern / Contemporary (2011–Present)',
 ];
 
-const DEFAULT_STORE_HOURS: Record<string, string> = {
-  mon: '10:00-20:00',
-  tue: '10:00-20:00',
-  wed: '10:00-20:00',
-  thu: '10:00-20:00',
-  fri: '10:00-20:00',
-  sat: '10:00-20:00',
-  sun: 'closed',
-};
+const MATERIAL_OPTIONS = [
+  '100% Cotton',
+  'Denim',
+  'Genuine Leather',
+  'Faux Leather',
+  'Wool / Knit',
+  'Silk / Satin',
+  'Linen',
+  'Polyester / Nylon',
+  'Canvas',
+  'Metal / Alloy',
+  'Others',
+];
 
-const STORE_HOUR_TIMES = Array.from({ length: 48 }, (_, index) => {
-  const minutes = index * 30;
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return `${String(hours).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
-});
-
-function parseStoreHours(value: string) {
-  const match = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(value);
-  if (match && match[1] < match[2]) {
-    return { opens: match[1], closes: match[2] };
-  }
-  return { opens: '10:00', closes: '20:00' };
-}
-
-function formatStoreTime(time: string) {
-  const [hours, minutes] = time.split(':').map(Number);
-  const period = hours >= 12 ? 'PM' : 'AM';
-  const displayHour = hours % 12 || 12;
-  return `${displayHour}:${String(minutes).padStart(2, '0')} ${period}`;
-}
-
-function OperatingHoursRow({
-  day,
-  label,
-  value,
-  onChange,
-}: {
-  day: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const isClosed = value === 'closed';
-  const { opens, closes } = parseStoreHours(value);
-
-  return (
-    <div className="flex items-center gap-2 text-xs text-ink-600">
-      <span className="w-20 shrink-0">{label}</span>
-      <select
-        aria-label={`${label} operating status`}
-        value={isClosed ? 'closed' : 'open'}
-        onChange={(event) => onChange(event.target.value === 'closed' ? 'closed' : `${opens}-${closes}`)}
-        className="input-field w-24 py-2 text-xs"
-      >
-        <option value="open">Open</option>
-        <option value="closed">Closed</option>
-      </select>
-      {!isClosed && (
-        <>
-          <select
-            aria-label={`${label} opening time`}
-            value={opens}
-            onChange={(event) => onChange(`${event.target.value}-${closes}`)}
-            className="input-field min-w-0 flex-1 py-2 text-sm"
-          >
-            {STORE_HOUR_TIMES.filter((time) => time < closes).map((time) => (
-              <option key={`${day}-open-${time}`} value={time}>{formatStoreTime(time)}</option>
-            ))}
-          </select>
-          <span>to</span>
-          <select
-            aria-label={`${label} closing time`}
-            value={closes}
-            onChange={(event) => onChange(`${opens}-${event.target.value}`)}
-            className="input-field min-w-0 flex-1 py-2 text-sm"
-          >
-            {STORE_HOUR_TIMES.filter((time) => time > opens).map((time) => (
-              <option key={`${day}-close-${time}`} value={time}>{formatStoreTime(time)}</option>
-            ))}
-          </select>
-        </>
-      )}
-    </div>
-  );
-}
+const DEFECT_OPTIONS = [
+  'None (Mint / No Visible Defects)',
+  'Minor Fading / Natural Wash',
+  'Small Pinhole / Micro-Tear',
+  'Light Staining / Discoloration',
+  'Missing Button / Hardware',
+  'Zipper / Seam Wear',
+  'Distressed / Visible Repair',
+  'Others',
+];
 
 export function SellPage({ listingId }: { listingId?: string }) {
   const { navigate } = useRouter();
@@ -141,9 +106,6 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const [boutiqueCourier, setBoutiqueCourier] = useState(true);
   const [boutiquePolicies, setBoutiquePolicies] = useState('');
   const [boutiqueOperatingHours, setBoutiqueOperatingHours] = useState<Record<string, string>>(DEFAULT_STORE_HOURS);
-  const [hoursSaving, setHoursSaving] = useState(false);
-  const [hoursError, setHoursError] = useState<string | null>(null);
-  const [hoursSaved, setHoursSaved] = useState(false);
 
   const [listingTitle, setListingTitle] = useState('');
   const [listingDesc, setListingDesc] = useState('');
@@ -152,8 +114,10 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const [listingCategory, setListingCategory] = useState('');
   const [listingCondition, setListingCondition] = useState('');
   const [defectDisclosure, setDefectDisclosure] = useState('');
+  const [customDefectDisclosure, setCustomDefectDisclosure] = useState('');
   const [photoAttested, setPhotoAttested] = useState(false);
   const [listingMaterial, setListingMaterial] = useState('');
+  const [customMaterial, setCustomMaterial] = useState('');
   const [listingType, setListingType] = useState<'fixed' | 'auction'>('fixed');
   const [barterEnabled, setBarterEnabled] = useState(false);
   const [auctionMode, setAuctionMode] = useState<'ENGLISH' | 'DUTCH'>('ENGLISH');
@@ -170,6 +134,20 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [visionStatus, setVisionStatus] = useState<'idle' | 'scanning' | 'matched' | 'no-match'>('idle');
+  const [visionSuggestedTitle, setVisionSuggestedTitle] = useState<string | null>(null);
+  const [visionAlternatives, setVisionAlternatives] = useState<string[]>([]);
+  const [matchedPagesCount, setMatchedPagesCount] = useState<number | null>(null);
+  const [titleLensSuggested, setTitleLensSuggested] = useState(false);
+  const [frontPhotoAvailableForScan, setFrontPhotoAvailableForScan] = useState(false);
+  const titleValueRef = useRef('');
+  const descriptionValueRef = useRef('');
+  const titleManuallyEditedRef = useRef(false);
+  const descriptionManuallyEditedRef = useRef(false);
+  const titleAutoSuggestedRef = useRef(false);
+  const descriptionAutoSuggestedRef = useRef(false);
+  const frontPhotoFileRef = useRef<File | null>(null);
+  const visionRequestIdRef = useRef(0);
   useEffect(() => {
     let cancelled = false;
 
@@ -180,7 +158,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
       }
       const { data, error: storeError } = await supabase
         .from('boutiques')
-        .select('id, name, operating_hours')
+        .select('id, name')
         .eq('seller_id', user.id)
         .order('created_at', { ascending: true })
         .limit(1)
@@ -191,10 +169,6 @@ export function SellPage({ listingId }: { listingId?: string }) {
         setError(storeError.message);
       } else if (data) {
         setStore(data as Pick<Boutique, 'id' | 'name'>);
-        setBoutiqueOperatingHours({
-          ...DEFAULT_STORE_HOURS,
-          ...((data.operating_hours as Record<string, string>) || {}),
-        });
         setStep('listing');
       }
       setStoreLoading(false);
@@ -234,6 +208,18 @@ export function SellPage({ listingId }: { listingId?: string }) {
         setError('This product was not found in your boutique.');
       } else {
         const listing = data as Listing;
+        titleValueRef.current = listing.title;
+        descriptionValueRef.current = listing.description || '';
+        titleManuallyEditedRef.current = true;
+        descriptionManuallyEditedRef.current = true;
+        titleAutoSuggestedRef.current = false;
+        descriptionAutoSuggestedRef.current = false;
+        frontPhotoFileRef.current = null;
+        setFrontPhotoAvailableForScan(false);
+        setTitleLensSuggested(false);
+        setVisionSuggestedTitle(null);
+        setVisionAlternatives([]);
+        setVisionStatus('idle');
         const metadata = listing.image_metadata || [];
         const hasCompleteImageMetadata = metadata.length > 0
           && (listing.images || []).every((url) => metadata.some((image) => image.url === url));
@@ -241,12 +227,28 @@ export function SellPage({ listingId }: { listingId?: string }) {
         setListingTitle(listing.title);
         setListingDesc(listing.description || '');
         setListingPrice(String(listing.price));
-        setListingEra(listing.era || '');
+        setListingEra(ERA_OPTIONS.includes(listing.era || '') ? listing.era || '' : '');
         setListingCategory(listing.category || '');
         setListingCondition(listing.condition_grade || '');
-        setDefectDisclosure(listing.defect_disclosure || '');
+        const existingDefect = listing.defect_disclosure || '';
+        const defectOption = !existingDefect
+          ? ''
+          : DEFECT_OPTIONS.includes(existingDefect)
+          ? existingDefect
+          : existingDefect.toLowerCase().includes('no known defects')
+            ? DEFECT_OPTIONS[0]
+            : 'Others';
+        setDefectDisclosure(defectOption);
+        setCustomDefectDisclosure(defectOption === 'Others' ? existingDefect : '');
         setPhotoAttested(!!listing.seller_photo_attested_at);
-        setListingMaterial(listing.material || '');
+        const existingMaterial = listing.material || '';
+        const materialOption = !existingMaterial
+          ? ''
+          : MATERIAL_OPTIONS.includes(existingMaterial)
+            ? existingMaterial
+            : 'Others';
+        setListingMaterial(materialOption);
+        setCustomMaterial(materialOption === 'Others' ? existingMaterial : '');
         setListingType(listing.listing_type);
         setBarterEnabled(listing.barter_enabled);
         setAuctionMode(listing.auction_mode);
@@ -309,6 +311,95 @@ export function SellPage({ listingId }: { listingId?: string }) {
     }
   }
 
+  async function scanFrontPhoto(file: File, allowOverwriteManuallyEdited = false) {
+    const requestId = visionRequestIdRef.current + 1;
+    visionRequestIdRef.current = requestId;
+    setVisionStatus('scanning');
+    setVisionSuggestedTitle(null);
+    setVisionAlternatives([]);
+    setMatchedPagesCount(null);
+
+    try {
+      const imageBase64 = await compressVisionImage(file);
+      if (requestId !== visionRequestIdRef.current) return;
+
+      const { data, error: visionError } = await supabase.functions.invoke<ProductVisionSuggestions>(
+        'identify-product-vision',
+        { body: { imageBase64 } },
+      );
+      if (visionError || !data) throw new Error('Image identification failed.');
+      if (requestId !== visionRequestIdRef.current) return;
+
+      const suggestedTitle = typeof data.suggestedTitle === 'string' ? data.suggestedTitle.trim() : '';
+      const suggestedDescription = typeof data.suggestedDescription === 'string'
+        ? data.suggestedDescription.trim()
+        : '';
+      const alternatives = Array.isArray(data.alternativeTitles)
+        ? data.alternativeTitles.filter((title): title is string => typeof title === 'string' && Boolean(title.trim()))
+        : [];
+      setVisionSuggestedTitle(suggestedTitle || null);
+      setVisionAlternatives(alternatives.slice(0, 4));
+      setMatchedPagesCount(
+        typeof data.matchedPagesCount === 'number' && Number.isFinite(data.matchedPagesCount)
+          ? Math.max(0, data.matchedPagesCount)
+          : null,
+      );
+
+      if (!suggestedTitle) {
+        setVisionStatus('no-match');
+        return;
+      }
+
+      if (allowOverwriteManuallyEdited
+        || !titleValueRef.current.trim()
+        || (!titleManuallyEditedRef.current && titleAutoSuggestedRef.current)) {
+        titleValueRef.current = suggestedTitle;
+        titleManuallyEditedRef.current = false;
+        titleAutoSuggestedRef.current = true;
+        setListingTitle(suggestedTitle);
+        setTitleLensSuggested(true);
+      }
+      if (suggestedDescription && (allowOverwriteManuallyEdited
+        || !descriptionValueRef.current.trim()
+        || (!descriptionManuallyEditedRef.current && descriptionAutoSuggestedRef.current))) {
+        descriptionValueRef.current = suggestedDescription;
+        descriptionManuallyEditedRef.current = false;
+        descriptionAutoSuggestedRef.current = true;
+        setListingDesc(suggestedDescription);
+      }
+      setVisionStatus('matched');
+    } catch {
+      if (requestId === visionRequestIdRef.current) {
+        setVisionAlternatives([]);
+        setMatchedPagesCount(null);
+        setVisionStatus('no-match');
+      }
+    }
+  }
+
+  function handleTitleChange(value: string) {
+    titleValueRef.current = value;
+    titleManuallyEditedRef.current = true;
+    titleAutoSuggestedRef.current = false;
+    setTitleLensSuggested(false);
+    setListingTitle(value);
+  }
+
+  function handleDescriptionChange(value: string) {
+    descriptionValueRef.current = value;
+    descriptionManuallyEditedRef.current = true;
+    descriptionAutoSuggestedRef.current = false;
+    setListingDesc(value);
+  }
+
+  function chooseAlternativeTitle(value: string) {
+    titleValueRef.current = value;
+    titleManuallyEditedRef.current = true;
+    titleAutoSuggestedRef.current = false;
+    setTitleLensSuggested(true);
+    setListingTitle(value);
+  }
+
   async function handleImageUpload(files: FileList, angle: ImageAngle) {
     setUploading(true);
     setUploadError(null);
@@ -348,6 +439,11 @@ export function SellPage({ listingId }: { listingId?: string }) {
         const filtered = prev.filter((img) => img.angle !== angle);
         return [...filtered, { url: publicUrl, angle, is_flaw: isFlaw, caption: '' }];
       });
+      if (angle === 'front') {
+        frontPhotoFileRef.current = file;
+        setFrontPhotoAvailableForScan(true);
+        void scanFrontPhoto(file);
+      }
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Failed to upload image');
     } finally {
@@ -357,6 +453,15 @@ export function SellPage({ listingId }: { listingId?: string }) {
 
   function removeImage(angle: ImageAngle) {
     setImages((prev) => prev.filter((img) => img.angle !== angle));
+    if (angle === 'front') {
+      frontPhotoFileRef.current = null;
+      setFrontPhotoAvailableForScan(false);
+      visionRequestIdRef.current += 1;
+      setVisionStatus('idle');
+      setVisionSuggestedTitle(null);
+      setVisionAlternatives([]);
+      setMatchedPagesCount(null);
+    }
   }
 
   function updateCaption(angle: ImageAngle, caption: string) {
@@ -420,23 +525,6 @@ export function SellPage({ listingId }: { listingId?: string }) {
     setSubmitting(false);
   }
 
-  async function saveOperatingHours() {
-    if (!store) return;
-    setHoursSaving(true);
-    setHoursError(null);
-    setHoursSaved(false);
-    const { error: updateError } = await supabase
-      .from('boutiques')
-      .update({ operating_hours: boutiqueOperatingHours })
-      .eq('id', store.id);
-    if (updateError) {
-      setHoursError(updateError.message);
-    } else {
-      setHoursSaved(true);
-    }
-    setHoursSaving(false);
-  }
-
   async function handleCreateListing(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
@@ -448,6 +536,33 @@ export function SellPage({ listingId }: { listingId?: string }) {
       setSubmitting(false);
       return;
     }
+    if (!listingEra) {
+      setError('Choose a product era.');
+      setSubmitting(false);
+      return;
+    }
+    if (!listingMaterial) {
+      setError('Choose a product material.');
+      setSubmitting(false);
+      return;
+    }
+    if (listingMaterial === 'Others' && !customMaterial.trim()) {
+      setError('Specify the product material.');
+      setSubmitting(false);
+      return;
+    }
+    if (!defectDisclosure) {
+      setError('Choose a defect disclosure.');
+      setSubmitting(false);
+      return;
+    }
+    if (defectDisclosure === 'Others' && !customDefectDisclosure.trim()) {
+      setError('Describe the defect.');
+      setSubmitting(false);
+      return;
+    }
+    const materialValue = listingMaterial === 'Others' ? customMaterial.trim() : listingMaterial;
+    const defectValue = defectDisclosure === 'Others' ? customDefectDisclosure.trim() : defectDisclosure;
     if (!listingCategory) {
       setError('Choose a product category.');
       setSubmitting(false);
@@ -458,7 +573,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
       setSubmitting(false);
       return;
     }
-    if (defectDisclosure.trim().length < 5 || defectDisclosure.trim().length > 2000) {
+    if (defectValue.length < 5 || defectValue.length > 2000) {
       setError('Describe known defects or enter “No known defects.”');
       setSubmitting(false);
       return;
@@ -532,12 +647,12 @@ export function SellPage({ listingId }: { listingId?: string }) {
       title: listingTitle,
       description: listingDesc,
       price: startingPrice,
-      era: listingEra || null,
+      era: listingEra,
       category: listingCategory || null,
       condition_grade: listingCondition || null,
-      defect_disclosure: defectDisclosure.trim(),
+      defect_disclosure: defectValue,
       seller_photo_attested_at: new Date().toISOString(),
-      material: listingMaterial || null,
+      material: materialValue,
       images: imageUrls,
       image_metadata: imageMeta,
       listing_type: listingType,
@@ -574,8 +689,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
         .insert({
           ...listingValues,
           boutique_id: store.id,
-          status: 'draft',
-          moderation_status: 'pending_review',
+          status: 'active',
+          moderation_status: 'approved',
           sku: 'TS-' + Date.now().toString(36).slice(-6).toUpperCase(),
           coa_verified: false,
           views: 0,
@@ -600,18 +715,32 @@ export function SellPage({ listingId }: { listingId?: string }) {
           <Check className="w-8 h-8 text-sage-600" />
         </div>
         <h1 className="font-serif text-2xl font-bold text-ink-900 mb-2">
-          {isEditingListing ? 'Product Changes Submitted for Review' : 'Product Submitted for Review!'}
+          {isEditingListing ? 'Product Changes Saved' : 'Product Added!'}
         </h1>
         <p className="text-sm text-ink-500 mb-6">
           {isEditingListing
-            ? 'Your changes were saved. The product is hidden from buyers until an administrator reviews the updated listing.'
-            : 'Your item has been submitted for admin review. Once approved, it will be live on ThriftSync and visible to buyers in Cebu. This usually takes less than 24 hours.'}
+            ? 'Your changes were saved. Listings remain subject to marketplace rules and user reports.'
+            : 'Your item is live in your boutique. Buyers can report listings that violate marketplace rules.'}
         </p>
         <div className="flex gap-3 justify-center">
           <button onClick={() => navigate({ name: 'dashboard' })} className="btn-primary">Go to Dashboard</button>
           {!isEditingListing && <button
             onClick={() => {
               setSuccess(false);
+              titleValueRef.current = '';
+              descriptionValueRef.current = '';
+              titleManuallyEditedRef.current = false;
+              descriptionManuallyEditedRef.current = false;
+              titleAutoSuggestedRef.current = false;
+              descriptionAutoSuggestedRef.current = false;
+              frontPhotoFileRef.current = null;
+              visionRequestIdRef.current += 1;
+              setVisionStatus('idle');
+              setVisionSuggestedTitle(null);
+              setVisionAlternatives([]);
+              setMatchedPagesCount(null);
+              setTitleLensSuggested(false);
+              setFrontPhotoAvailableForScan(false);
               setListingTitle('');
               setListingDesc('');
               setListingPrice('');
@@ -619,8 +748,10 @@ export function SellPage({ listingId }: { listingId?: string }) {
               setListingCategory('');
               setListingCondition('');
               setDefectDisclosure('');
+              setCustomDefectDisclosure('');
               setPhotoAttested(false);
               setListingMaterial('');
+              setCustomMaterial('');
               setListingType('fixed');
               setAuctionMode('ENGLISH');
               setAuctionDays('7');
@@ -735,17 +866,10 @@ export function SellPage({ listingId }: { listingId?: string }) {
             <div className="rounded-xl border border-ink-200 p-4">
               <h3 className="text-sm font-medium text-ink-900">Boutique operating hours</h3>
               <p className="mb-3 text-xs text-ink-500">Set weekly hours so Thrift Crawl visitors can check their arrival time.</p>
-              <div className="grid gap-2">
-                {STORE_HOUR_DAYS.map(({ key, label }) => (
-                  <OperatingHoursRow
-                    key={key}
-                    day={key}
-                    label={label}
-                    value={boutiqueOperatingHours[key] || DEFAULT_STORE_HOURS[key]}
-                    onChange={(value) => setBoutiqueOperatingHours((current) => ({ ...current, [key]: value }))}
-                  />
-                ))}
-              </div>
+              <BoutiqueOperatingHoursFields
+                hours={boutiqueOperatingHours}
+                onChange={setBoutiqueOperatingHours}
+              />
             </div>
 
             <div>
@@ -764,51 +888,75 @@ export function SellPage({ listingId }: { listingId?: string }) {
 
       {!storeLoading && step === 'listing' && (
         <div className="card p-6 animate-slide-down">
-          {store && (
-            <section className="mb-6 rounded-xl border border-ink-200 p-4">
-              <h2 className="text-sm font-medium text-ink-900">Boutique operating hours</h2>
-              <p className="mb-3 text-xs text-ink-500">Keep these current so Thrift Crawl itineraries can warn visitors about closing times.</p>
-              <div className="grid gap-2">
-                {STORE_HOUR_DAYS.map(({ key, label }) => (
-                  <OperatingHoursRow
-                    key={key}
-                    day={key}
-                    label={label}
-                    value={boutiqueOperatingHours[key] || DEFAULT_STORE_HOURS[key]}
-                    onChange={(value) => {
-                      setHoursSaved(false);
-                      setBoutiqueOperatingHours((current) => ({ ...current, [key]: value }));
-                    }}
-                  />
-                ))}
-              </div>
-              <div className="mt-3 flex items-center justify-between gap-3">
-                {hoursError ? <p role="alert" className="text-xs text-terracotta-600">{hoursError}</p> : hoursSaved ? <p className="text-xs text-sage-700">Hours saved.</p> : <span />}
-                <button type="button" onClick={() => void saveOperatingHours()} disabled={hoursSaving} className="btn-secondary shrink-0 text-xs">
-                  {hoursSaving ? 'Saving…' : 'Save hours'}
-                </button>
-              </div>
-            </section>
-          )}
           <div className="mb-5">
             <h2 className="font-serif text-xl font-bold text-ink-900 mb-1">
               {isEditingListing ? 'Edit Product Listing' : 'Add a Product'}
             </h2>
             <p className="text-sm text-ink-500">
               {isEditingListing
-                ? `Update the details for ${editingListing?.title || 'this product'}. Saving changes sends it back for administrator review.`
+                ? `Update the details for ${editingListing?.title || 'this product'}. Changes are saved without a pending approval step.`
                 : `${store ? `Adding a product to ${store.name}.` : 'Upload a product for your new storefront.'} Each product gets its own listing in your store.`}
             </p>
           </div>
 
           <form onSubmit={handleCreateListing} className="space-y-4">
             <div>
-              <label className="text-xs font-medium text-ink-700 mb-1.5 block">Item Title *</label>
-              <input type="text" value={listingTitle} onChange={(e) => setListingTitle(e.target.value)} className="input-field" placeholder="e.g. Psychedelic Silk Caftan 1969" required />
+              <label className="text-xs font-medium text-ink-700 mb-1.5 block" htmlFor="listing-title">Item Title *</label>
+              <input id="listing-title" type="text" value={listingTitle} onChange={(e) => handleTitleChange(e.target.value)} className="input-field" placeholder="e.g. Psychedelic Silk Caftan 1969" required />
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                {titleLensSuggested
+                  ? <span className="rounded-full bg-sage-50 px-2 py-1 text-[10px] font-medium text-sage-700">Auto-suggested via Lens • Editable</span>
+                  : <span />}
+                {frontPhotoAvailableForScan && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const frontPhoto = frontPhotoFileRef.current;
+                      if (frontPhoto) void scanFrontPhoto(frontPhoto, true);
+                    }}
+                    disabled={visionStatus === 'scanning'}
+                    className="text-[11px] font-medium text-ink-600 underline disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {visionStatus === 'scanning' ? 'Scanning…' : 'Re-scan Photo'}
+                  </button>
+                )}
+              </div>
+              {visionStatus === 'scanning' && (
+                <p role="status" className="mt-2 text-xs text-ink-500">Scanning image for similar items on the web...</p>
+              )}
+              {visionStatus === 'no-match' && (
+                <p className="mt-2 text-xs text-ink-400">No exact web match found — enter title manually</p>
+              )}
+              {visionStatus === 'matched' && matchedPagesCount !== null && matchedPagesCount > 0 && (
+                <p className="mt-2 text-xs text-ink-400">Similar items found on {matchedPagesCount} web page{matchedPagesCount === 1 ? '' : 's'}.</p>
+              )}
+              {(visionAlternatives.length > 0 || (visionSuggestedTitle && listingTitle !== visionSuggestedTitle)) && (
+                <div className="mt-3 flex flex-wrap gap-2" aria-label="Alternative web match suggestions">
+                  {visionSuggestedTitle && listingTitle !== visionSuggestedTitle && (
+                    <button
+                      type="button"
+                      onClick={() => chooseAlternativeTitle(visionSuggestedTitle)}
+                      className="rounded-full border border-sage-300 bg-sage-50 px-2.5 py-1 text-[10px] font-medium text-sage-700 hover:bg-sage-100"
+                    >
+                      Use suggestion: {visionSuggestedTitle}
+                    </button>
+                  )}
+                  {visionAlternatives.map((title) => (
+                    <button
+                      key={title}
+                      type="button"
+                      onClick={() => chooseAlternativeTitle(title)}
+                      className="rounded-full border border-ink-200 px-2.5 py-1 text-[10px] text-ink-600 hover:border-sage-400 hover:bg-sage-50"
+                    >
+                      {title}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div>
-              <label className="text-xs font-medium text-ink-700 mb-1.5 block">Description *</label>
-              <textarea value={listingDesc} onChange={(e) => setListingDesc(e.target.value)} className="input-field min-h-[100px] resize-none" placeholder="Describe the item, its condition, provenance, and any notable details..." required />
+              <label className="text-xs font-medium text-ink-700 mb-1.5 block" htmlFor="listing-description">Description *</label>
+              <textarea id="listing-description" value={listingDesc} onChange={(e) => handleDescriptionChange(e.target.value)} className="input-field min-h-[100px] resize-none" placeholder="Describe the item, its condition, provenance, and any notable details..." required />
             </div>
 
             {isEditingListing && !canEditImageMetadata ? (
@@ -996,10 +1144,10 @@ export function SellPage({ listingId }: { listingId?: string }) {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-medium text-ink-700 mb-1.5 block">Era</label>
-                <select value={listingEra} onChange={(e) => setListingEra(e.target.value)} className="input-field">
+                <label className="text-xs font-medium text-ink-700 mb-1.5 block">Era *</label>
+                <select value={listingEra} onChange={(e) => setListingEra(e.target.value)} className="input-field" required>
                   <option value="">Select era...</option>
-                  {['1890s', '1920s', '1930s', '1950s', '1960s', '1970s', '1980s', '1990s', '2000s', '2010s', '2020s'].map((era) => <option key={era} value={era}>{era}</option>)}
+                  {ERA_OPTIONS.map((era) => <option key={era} value={era}>{era}</option>)}
                 </select>
               </div>
               <div>
@@ -1019,23 +1167,59 @@ export function SellPage({ listingId }: { listingId?: string }) {
                 </select>
               </div>
               <div>
-                <label className="text-xs font-medium text-ink-700 mb-1.5 block">Material</label>
-                <input type="text" value={listingMaterial} onChange={(e) => setListingMaterial(e.target.value)} className="input-field" placeholder="e.g. Silk, Leather" />
+                <label className="text-xs font-medium text-ink-700 mb-1.5 block">Material *</label>
+                <select
+                  value={listingMaterial}
+                  onChange={(event) => {
+                    setListingMaterial(event.target.value);
+                    if (event.target.value !== 'Others') setCustomMaterial('');
+                  }}
+                  className="input-field"
+                  required
+                >
+                  <option value="">Select material...</option>
+                  {MATERIAL_OPTIONS.map((material) => <option key={material} value={material}>{material}</option>)}
+                </select>
+                {listingMaterial === 'Others' && (
+                  <input
+                    type="text"
+                    value={customMaterial}
+                    onChange={(event) => setCustomMaterial(event.target.value)}
+                    className="input-field mt-2"
+                    placeholder="Please specify material..."
+                    maxLength={120}
+                    required
+                  />
+                )}
               </div>
             </div>
             <div>
               <label className="text-xs font-medium text-ink-700 mb-1.5 block">Defect disclosure *</label>
-              <textarea
+              <select
                 value={defectDisclosure}
-                onChange={(event) => setDefectDisclosure(event.target.value)}
-                maxLength={2000}
-                minLength={5}
+                onChange={(event) => {
+                  setDefectDisclosure(event.target.value);
+                  if (event.target.value !== 'Others') setCustomDefectDisclosure('');
+                }}
+                className="input-field"
                 required
-                className="input-field min-h-[72px] resize-y"
-                placeholder="Describe stains, wear, repairs, or damage. If none are known, write “No known defects.”"
-              />
+              >
+                <option value="">Select defect disclosure...</option>
+                {DEFECT_OPTIONS.map((defect) => <option key={defect} value={defect}>{defect}</option>)}
+              </select>
+              {defectDisclosure === 'Others' && (
+                <textarea
+                  value={customDefectDisclosure}
+                  onChange={(event) => setCustomDefectDisclosure(event.target.value)}
+                  maxLength={2000}
+                  minLength={5}
+                  required
+                  className="input-field mt-2 min-h-[72px] resize-y"
+                  placeholder="Please describe the defect..."
+                />
+              )}
               <p className="mt-1 text-[10px] text-ink-400">
-                This disclosure must match the flaw/damage photo. State “No known defects” if you found none.
+                This disclosure must match the flaw/damage photo.
               </p>
             </div>
 

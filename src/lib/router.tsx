@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 export type Route =
   | { name: 'home' }
   | { name: 'browse'; category?: string; era?: string; q?: string }
-  | { name: 'listing'; id: string }
+  | { name: 'listing'; id: string; returnTo?: 'trades' }
   | { name: 'boutique'; slug: string }
   | { name: 'sell'; listingId?: string }
   | { name: 'dashboard' }
@@ -20,7 +20,7 @@ export type Route =
   | { name: 'vouchers' }
   | { name: 'thrift-crawl' }
   | { name: 'messages'; listingId?: string; conversationId?: string }
-  | { name: 'profile'; id: string }
+  | { name: 'profile'; id: string; returnTo?: 'trades' }
   | { name: 'admin' }
   | { name: 'legal'; document: 'privacy' | 'terms' | 'cookies' };
 
@@ -56,7 +56,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     } else if (parts[0] === 'browse') {
       setRoute({ name: 'browse', category: params.get('category') || undefined, era: params.get('era') || undefined, q: params.get('q') || undefined });
     } else if (parts[0] === 'listing' && parts[1]) {
-      setRoute({ name: 'listing', id: parts[1] });
+      setRoute({ name: 'listing', id: parts[1], returnTo: params.get('from') === 'trades' ? 'trades' : undefined });
     } else if (parts[0] === 'boutique' && parts[1]) {
       setRoute({ name: 'boutique', slug: parts[1] });
     } else if (parts[0] === 'sell') {
@@ -94,7 +94,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
         conversationId: params.get('conversation') || undefined,
       });
     } else if (parts[0] === 'profile' && parts[1]) {
-      setRoute({ name: 'profile', id: parts[1] });
+      setRoute({ name: 'profile', id: parts[1], returnTo: params.get('from') === 'trades' ? 'trades' : undefined });
     } else if (parts[0] === 'admin') {
       setRoute({ name: 'admin' });
     } else if (parts[0] === 'privacy' || parts[0] === 'terms' || parts[0] === 'cookies') {
@@ -116,7 +116,10 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     } else if (newRoute.name === 'sell' && newRoute.listingId) {
       hash = `#/sell/${encodeURIComponent(newRoute.listingId)}`;
     } else if (newRoute.name === 'listing') {
-      hash = `#/listing/${newRoute.id}`;
+      const params = new URLSearchParams();
+      if (newRoute.returnTo) params.set('from', newRoute.returnTo);
+      const query = params.toString();
+      hash = `#/listing/${encodeURIComponent(newRoute.id)}${query ? `?${query}` : ''}`;
     } else if (newRoute.name === 'boutique') {
       hash = `#/boutique/${newRoute.slug}`;
     } else if (newRoute.name === 'legal') {
@@ -130,7 +133,10 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     } else if (newRoute.name === 'trades' && newRoute.listingId) {
       hash = `#/trades?listing=${encodeURIComponent(newRoute.listingId)}`;
     } else if (newRoute.name === 'profile') {
-      hash = `#/profile/${encodeURIComponent(newRoute.id)}`;
+      const params = new URLSearchParams();
+      if (newRoute.returnTo) params.set('from', newRoute.returnTo);
+      const query = params.toString();
+      hash = `#/profile/${encodeURIComponent(newRoute.id)}${query ? `?${query}` : ''}`;
     } else if (newRoute.name !== 'home') {
       hash = `#/${newRoute.name}`;
     }
