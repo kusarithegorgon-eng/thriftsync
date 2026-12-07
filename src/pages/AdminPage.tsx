@@ -16,9 +16,10 @@ import {
 import { useAuth } from '@/lib/auth';
 import { useRouter } from '@/lib/router';
 import { formatPrice, formatTimeAgo, cn } from '@/lib/utils';
-import { SellerVerificationAdminPanel } from '@/components/SellerVerificationAdminPanel';
+import { AdminKycQueue } from '@/components/AdminKycQueue';
 import { CourierLicenseVerificationAdminPanel } from '@/components/CourierLicenseVerificationAdminPanel';
 import { TransactionComplaintsAdminPanel } from '@/components/TransactionComplaintsAdminPanel';
+import { AdminAuditCsvExport } from '@/components/AdminAuditCsvExport';
 
 type GeneralReportWithEvidence = GeneralReport & {
   evidence_urls: string[];
@@ -1212,6 +1213,7 @@ export function AdminPage() {
           ) : (
             <p className="py-12 text-center text-sm text-ink-500">No summary data available.</p>
           )}
+          <AdminAuditCsvExport />
         </section>
       )}
 
@@ -2084,7 +2086,7 @@ export function AdminPage() {
 
       {isSystemAdmin && activeSection === 'seller-verification' && (
         <>
-          <SellerVerificationAdminPanel refreshKey={sellerVerificationRefresh} />
+          <AdminKycQueue refreshKey={sellerVerificationRefresh} />
           <CourierLicenseVerificationAdminPanel />
         </>
       )}

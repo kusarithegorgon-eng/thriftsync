@@ -97,7 +97,7 @@ function OperatingHoursRow({
             aria-label={`${label} opening time`}
             value={opens}
             onChange={(event) => onChange(`${event.target.value}-${closes}`)}
-            className="input-field min-w-0 flex-1 py-2 text-xs"
+            className="input-field min-w-0 flex-1 py-2 text-sm"
           >
             {STORE_HOUR_TIMES.filter((time) => time < closes).map((time) => (
               <option key={`${day}-open-${time}`} value={time}>{formatStoreTime(time)}</option>
@@ -108,7 +108,7 @@ function OperatingHoursRow({
             aria-label={`${label} closing time`}
             value={closes}
             onChange={(event) => onChange(`${opens}-${event.target.value}`)}
-            className="input-field min-w-0 flex-1 py-2 text-xs"
+            className="input-field min-w-0 flex-1 py-2 text-sm"
           >
             {STORE_HOUR_TIMES.filter((time) => time > opens).map((time) => (
               <option key={`${day}-close-${time}`} value={time}>{formatStoreTime(time)}</option>
@@ -735,7 +735,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
             <div className="rounded-xl border border-ink-200 p-4">
               <h3 className="text-sm font-medium text-ink-900">Boutique operating hours</h3>
               <p className="mb-3 text-xs text-ink-500">Set weekly hours so Thrift Crawl visitors can check their arrival time.</p>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2">
                 {STORE_HOUR_DAYS.map(({ key, label }) => (
                   <OperatingHoursRow
                     key={key}
@@ -768,7 +768,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
             <section className="mb-6 rounded-xl border border-ink-200 p-4">
               <h2 className="text-sm font-medium text-ink-900">Boutique operating hours</h2>
               <p className="mb-3 text-xs text-ink-500">Keep these current so Thrift Crawl itineraries can warn visitors about closing times.</p>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2">
                 {STORE_HOUR_DAYS.map(({ key, label }) => (
                   <OperatingHoursRow
                     key={key}

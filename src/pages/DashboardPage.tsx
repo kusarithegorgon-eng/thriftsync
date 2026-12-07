@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { TrendingUp, Package, DollarSign, Eye, Gavel, Plus, ArrowRight, Clock, Truck, Share2, ArrowLeftRight, Store, Pencil, Star, RotateCcw, XCircle } from 'lucide-react';
+import { TrendingUp, Package, DollarSign, Eye, Gavel, Plus, ArrowRight, Clock, Truck, Share2, ArrowLeftRight, Store, Pencil, Star, RotateCcw, XCircle, ShieldCheck } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { supabase, type Listing, type Boutique, type Order, type Profile, type DeliveryJobEvent } from '@/lib/supabase';
@@ -7,9 +7,10 @@ import { formatPrice, formatTimeAgo, cn } from '@/lib/utils';
 import { SellerLiveAuctionBiddersModal } from '@/components/SellerLiveAuctionBiddersModal';
 import { SellerProfileEditor } from '@/components/SellerProfileEditor';
 import { HandoffCodeQr } from '@/components/HandoffCodeQr';
-import { SellerVerificationPanel } from '@/components/SellerVerificationPanel';
+import { SellerKycModal } from '@/components/SellerKycModal';
 import { OrderComplaintAction } from '@/components/OrderComplaintAction';
 import { SellerLocalPickupConfirmation } from '@/components/SellerLocalPickupConfirmation';
+import { SellerSalesCsvExport } from '@/components/SellerSalesCsvExport';
 
 const SELLER_ORDER_PAGE_SIZE = 10;
 
@@ -94,6 +95,7 @@ export function DashboardPage() {
   }>>({});
   const [moderationNoticeError, setModerationNoticeError] = useState<string | null>(null);
   const [editingSellerProfile, setEditingSellerProfile] = useState(false);
+  const [sellerKycModalOpen, setSellerKycModalOpen] = useState(false);
 
   const loadSellerCouriers = useCallback(async () => {
     if (!user) {
@@ -580,6 +582,14 @@ export function DashboardPage() {
         <div className="flex flex-wrap items-center gap-2 self-start">
           <button
             type="button"
+            onClick={() => setSellerKycModalOpen(true)}
+            className="btn-secondary flex items-center gap-2"
+          >
+            <ShieldCheck className="h-4 w-4" />
+            {profile?.kyc_status === 'verified' ? 'Identity verified' : 'Verify identity'}
+          </button>
+          <button
+            type="button"
             onClick={() => setEditingSellerProfile(true)}
             className="btn-secondary flex items-center gap-2"
           >
@@ -591,7 +601,7 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <SellerVerificationPanel boutiqueId={boutique.id} verified={boutique.seller_identity_verified} />
+      {sellerKycModalOpen && <SellerKycModal onClose={() => setSellerKycModalOpen(false)} />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
@@ -810,6 +820,7 @@ export function DashboardPage() {
                 <p className="text-xs text-ink-500">{orderCount} total orders</p>
               </div>
               <div className="flex items-center gap-2">
+                {boutique && <SellerSalesCsvExport boutiqueId={boutique.id} refreshKey={orderCount} />}
                 <select
                   aria-label="Filter seller transactions by status"
                   value={orderStatusFilter}

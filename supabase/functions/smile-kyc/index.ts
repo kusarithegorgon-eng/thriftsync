@@ -273,6 +273,9 @@ async function startVerification(
   ) {
     return jsonResponse({ error: "The selected role or document type is unsupported." }, 400);
   }
+  if (role === "seller") {
+    return jsonResponse({ error: "Seller verification now uses the private automated KYC flow." }, 410);
+  }
   if (role === "seller" && typeof body.boutiqueId !== "string") {
     return jsonResponse({ error: "boutiqueId is required for seller verification." }, 400);
   }
@@ -446,23 +449,59 @@ async function receiveWebhook(
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  const { data: sellerRows } = await supabase
+  const { data: sellerRows, error: sellerLookupError } = await supabase
     .from("seller_verification_submissions")
-    .select("document_type,status,provider_reason")
+    .select("document_type,status,provider_reason,document_path,exception_document_path,exception_selfie_path,exception_back_path")
     .eq("id", submissionId)
     .eq("verification_method", "smile_id")
     .limit(1);
+  if (sellerLookupError) {
+    return jsonResponse({ error: "Legacy seller verification status could not be loaded." }, 500);
+  }
   const isSeller = Boolean(sellerRows?.length);
+  if (isSeller) {
+    const legacyPaths = [
+      sellerRows![0].document_path,
+      sellerRows![0].exception_document_path,
+      sellerRows![0].exception_selfie_path,
+      sellerRows![0].exception_back_path,
+    ].filter((path): path is string => typeof path === "string" && path.length > 0);
+    if (legacyPaths.length > 0) {
+      const { error: cleanupError } = await supabase.storage
+        .from("seller-verification")
+        .remove(legacyPaths);
+      if (cleanupError) {
+        return jsonResponse({ error: "Legacy seller verification images could not be deleted." }, 500);
+      }
+    }
+    const { error: updateError } = await supabase
+      .from("seller_verification_submissions")
+      .update({
+        document_path: null,
+        exception_document_path: null,
+        exception_selfie_path: null,
+        exception_back_path: null,
+        document_deleted_at: new Date().toISOString(),
+      })
+      .eq("id", submissionId);
+    if (updateError) {
+      return jsonResponse({ error: "Legacy seller verification status could not be cleared." }, 500);
+    }
+    return jsonResponse({ received: true }, 200);
+  }
   let documentType: string | null = isSeller ? sellerRows![0].document_type : null;
   let currentStatus: string | null = isSeller ? sellerRows![0].status : null;
   let currentProviderReason: string | null = isSeller ? sellerRows![0].provider_reason : null;
   if (!isSeller) {
-    const { data: courierRows } = await supabase
+    const { data: courierRows, error: courierLookupError } = await supabase
       .from("courier_license_submissions")
       .select("document_type,status,provider_reason")
       .eq("id", submissionId)
       .eq("verification_method", "smile_id")
       .limit(1);
+    if (courierLookupError) {
+      return jsonResponse({ error: "Courier verification status could not be loaded." }, 500);
+    }
     documentType = courierRows?.[0]?.document_type ?? null;
     currentStatus = courierRows?.[0]?.status ?? null;
     currentProviderReason = courierRows?.[0]?.provider_reason ?? null;
@@ -537,7 +576,6 @@ Deno.serve(async (req: Request) => {
     const apiKey = Deno.env.get("SMILE_ID_API_KEY");
     const environment = (Deno.env.get("SMILE_ID_ENVIRONMENT") || "sandbox").toLowerCase();
     const appUrl = Deno.env.get("APP_URL");
-    const url = new URL(req.url);
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse({ error: "Supabase function secrets are not configured." }, 503);
     }

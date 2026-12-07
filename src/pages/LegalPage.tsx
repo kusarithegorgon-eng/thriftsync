@@ -94,36 +94,50 @@ function PrivacyNotice() {
           advertising through this application.
         </p>
         <p className="mt-2">
-          If you choose automated verification, ThriftSync sends your ID image, legal name, account
-          email, selfie, and liveness capture directly to Smile ID for document-authenticity,
-          face-match, expiry, and fraud checks. Smile ID's hosted verification flow processes this
-          data under its own privacy, security, and retention terms; review the{' '}
+          Seller identity checks send the selected ID image to the configured AI vision provider
+          (Groq or Google Gemini) to screen the document type, visible name, expiry, image clarity,
+          and apparent authenticity. The image is held in temporary private storage for the
+          inspection and ThriftSync requests its immediate deletion after processing. Administrators
+          cannot access seller ID images. The provider processes the image under its own privacy,
+          security, and retention terms; review the{' '}
+          <a href="https://groq.com/privacy-policy/" target="_blank" rel="noreferrer" className="text-terracotta-700 underline">
+            Groq Privacy Notice
+          </a>
+          {' '}or{' '}
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer" className="text-terracotta-700 underline">
+            Google Privacy Notice
+          </a>
+          {' '}before consenting. ThriftSync does not retain extracted ID numbers or names. A
+          verification outcome and a brief non-sensitive reason may be retained for audit and
+          exception handling; unclear results are not automatically approved.
+        </p>
+        <p className="mt-2">
+          Courier license verification uses Smile ID when that service is configured. Smile ID's
+          hosted flow processes identity documents and related biometric information under its own
+          privacy, security, and retention terms; review the{' '}
           <a href="https://usesmileid.com/privacy" target="_blank" rel="noreferrer" className="text-terracotta-700 underline">
             Smile ID Privacy Notice
           </a>
-          {' '}before consenting. ThriftSync
-          does not keep the images for a clean automated result. Images for a flagged exception may
-          be copied to private storage for a limited administrator review, and every in-app document
-          view requires a stated reason and is logged. An administrator can permanently delete
-          exception images while retaining the outcome and limited audit record. Automated results
-          that are unclear or flagged are not automatically approved or rejected.
+          {' '}before consenting. Flagged courier cases may require administrator review.
         </p>
         <p className="mt-2">
           Courier delivery access requires a driver license with a clear verification result and
-          unexpired date. Seller identity verification does not block browsing or listing; ThriftSync
-          does not currently offer seller payout withdrawals. Review the current privacy contact
-          details before submitting an identity document or selfie.
+          unexpired date. Seller identity verification does not block browsing or listing.
+          ThriftSync does not currently offer seller payout withdrawals. Review the current privacy
+          contact details before submitting an identity document.
         </p>
       </Section>
       <Section title="Sharing and service providers">
         <p>
           Information is available to other users when you choose to publish it (for example, public
           store profiles, listings, reviews, and listing photos). We use Supabase for authentication,
-          database, and file storage infrastructure, and Smile ID when you consent to automated
-          identity verification. Smile ID may process data in the locations and for the periods
-          described in its own privacy and service terms. We may disclose information where necessary
+          database, and file storage infrastructure, and third-party providers for identity checks
+          as described above. These providers may process data in the locations and for the periods
+          described in their own privacy and service terms. We may disclose information where necessary
           to operate the service, comply with a lawful request, protect users or rights, or handle a
-          business transfer. We do not sell personal information.
+          business transfer. Seller identity images may be processed by the configured Groq or
+          Google Gemini AI provider, and courier documents may be processed by Smile ID when you
+          consent. We do not sell personal information.
         </p>
       </Section>
       <Section title="Storage, retention, and security">

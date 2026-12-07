@@ -19,6 +19,8 @@ export type Profile = {
   account_status_updated_at: string; account_restricted_until: string | null;
   buyer_rating_avg: number; buyer_rating_count: number;
   trade_rating_avg: number; trade_rating_count: number;
+  kyc_status?: 'unverified' | 'pending' | 'verified' | 'manual_review' | 'rejected';
+  kyc_id_type?: string | null; kyc_verified_at?: string | null; kyc_audit_reason?: string | null;
   created_at: string;
 };
 export type Boutique = {
@@ -89,7 +91,7 @@ export type Order = {
   shipping_address: string | null; tracking_number: string | null; delivery_method: 'courier' | 'pickup' | 'locker';
   locker_location_id: string | null; payment_method: 'paymongo' | 'voucher' | 'gcash_demo' | 'cash_on_delivery' | 'unknown';
   payment_is_simulated: boolean; payment_due_at: string | null; payment_reference: string | null;
-  paid_at: string | null; pickup_cash_collected_at: string | null;
+  paid_at: string | null; completed_at: string | null; pickup_cash_collected_at: string | null;
   inventory_returned_at: string | null; inventory_returned_by: string | null; created_at: string;
 };
 export type DeliveryJobStatus = 'assigned' | 'accepted' | 'picked_up' | 'in_transit' | 'delivered' | 'cancelled';
