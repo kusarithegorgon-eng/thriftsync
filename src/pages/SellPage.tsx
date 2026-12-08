@@ -14,6 +14,17 @@ type UploadedImage = {
   caption: string;
 };
 
+const PROHIBITED_CATEGORY_LABELS = [
+  'Weapons & Explosives',
+  'Drugs, Paraphernalia & Age-Restricted Vapes/Tobacco',
+  'Sensitive IDs, Financial Cards & Restricted Official Insignia',
+  'Alcohol & Age-Restricted Goods',
+  'Restricted Medicines & Hazardous Materials',
+  'Protected Wildlife & Cultural Property',
+  'Explicit / Violent Content',
+] as const;
+type ProhibitedCategory = typeof PROHIBITED_CATEGORY_LABELS[number];
+
 type ProductVisionSuggestions = {
   suggestedTitle: string | null;
   alternativeTitles: string[];
@@ -22,7 +33,31 @@ type ProductVisionSuggestions = {
   suggestedEra: string | null;
   suggestedMaterial: string | null;
   matchedPagesCount: number;
+  moderationChecked: boolean;
+  isProhibited: boolean;
+  prohibitedCategory: ProhibitedCategory | null;
+  prohibitedReason: string | null;
 };
+
+async function getFunctionErrorMessage(error: Error): Promise<string> {
+  const context = 'context' in error ? error.context : null;
+  if (!(context instanceof Response)) return error.message;
+
+  try {
+    const payload: unknown = await context.clone().json();
+    if (
+      typeof payload === 'object'
+      && payload !== null
+      && 'error' in payload
+      && typeof payload.error === 'string'
+    ) {
+      return payload.error;
+    }
+  } catch {
+    return error.message;
+  }
+  return error.message;
+}
 
 async function compressVisionImage(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
@@ -140,6 +175,14 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const [visionSuggestedTitle, setVisionSuggestedTitle] = useState<string | null>(null);
   const [visionAlternatives, setVisionAlternatives] = useState<string[]>([]);
   const [matchedPagesCount, setMatchedPagesCount] = useState<number | null>(null);
+  const [frontPhotoVerified, setFrontPhotoVerified] = useState(false);
+  const [prohibitedError, setProhibitedError] = useState<{
+    category: ProhibitedCategory | null;
+    reason: string;
+  } | null>(null);
+  const [frontPhotoVerificationError, setFrontPhotoVerificationError] = useState<string | null>(null);
+  const [blockedPhotoCleanupError, setBlockedPhotoCleanupError] = useState<string | null>(null);
+  const [blockedPhotoCleanupLoading, setBlockedPhotoCleanupLoading] = useState(false);
   const [eraVisionSuggested, setEraVisionSuggested] = useState(false);
   const [materialVisionSuggested, setMaterialVisionSuggested] = useState(false);
   const [titleLensSuggested, setTitleLensSuggested] = useState(false);
@@ -153,6 +196,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const titleAutoSuggestedRef = useRef(false);
   const descriptionAutoSuggestedRef = useRef(false);
   const frontPhotoFileRef = useRef<File | null>(null);
+  const frontPhotoStoragePathRef = useRef<string | null>(null);
+  const blockedPhotoPathRef = useRef<string | null>(null);
   const visionRequestIdRef = useRef(0);
   useEffect(() => {
     let cancelled = false;
@@ -192,6 +237,13 @@ export function SellPage({ listingId }: { listingId?: string }) {
       setLoadedListingId(null);
       setOriginalImageUrls([]);
       setCanEditImageMetadata(false);
+      frontPhotoFileRef.current = null;
+      frontPhotoStoragePathRef.current = null;
+      visionRequestIdRef.current += 1;
+      setFrontPhotoAvailableForScan(false);
+      setFrontPhotoVerified(false);
+      setProhibitedError(null);
+      setFrontPhotoVerificationError(null);
       return;
     }
     if (!user || !store) return;
@@ -223,7 +275,11 @@ export function SellPage({ listingId }: { listingId?: string }) {
         titleAutoSuggestedRef.current = false;
         descriptionAutoSuggestedRef.current = false;
         frontPhotoFileRef.current = null;
+        frontPhotoStoragePathRef.current = null;
         setFrontPhotoAvailableForScan(false);
+        setFrontPhotoVerified(false);
+        setProhibitedError(null);
+        setFrontPhotoVerificationError(null);
         setTitleLensSuggested(false);
         setVisionSuggestedTitle(null);
         setVisionAlternatives([]);
@@ -321,6 +377,29 @@ export function SellPage({ listingId }: { listingId?: string }) {
     }
   }
 
+  async function removeBlockedPhotoFromStorage() {
+    const path = blockedPhotoPathRef.current;
+    if (!path) return;
+
+    setBlockedPhotoCleanupLoading(true);
+    try {
+      const { error: removeError } = await supabase.storage
+        .from('listing-images')
+        .remove([path]);
+      if (removeError) throw new Error(removeError.message);
+      blockedPhotoPathRef.current = null;
+      setBlockedPhotoCleanupError(null);
+    } catch (removeError) {
+      setBlockedPhotoCleanupError(
+        removeError instanceof Error
+          ? `Could not remove the blocked photo from public storage: ${removeError.message}`
+          : 'Could not remove the blocked photo from public storage. Retry cleanup before publishing.',
+      );
+    } finally {
+      setBlockedPhotoCleanupLoading(false);
+    }
+  }
+
   async function scanFrontPhoto(file: File, allowOverwriteManuallyEdited = false) {
     const requestId = visionRequestIdRef.current + 1;
     visionRequestIdRef.current = requestId;
@@ -328,6 +407,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
     setVisionSuggestedTitle(null);
     setVisionAlternatives([]);
     setMatchedPagesCount(null);
+    setFrontPhotoVerified(false);
+    setFrontPhotoVerificationError(null);
 
     try {
       const imageBase64 = await compressVisionImage(file);
@@ -337,9 +418,59 @@ export function SellPage({ listingId }: { listingId?: string }) {
         'identify-product-vision',
         { body: { imageBase64 } },
       );
-      if (visionError || !data) throw new Error('Image identification failed.');
+      if (visionError) {
+        throw new Error(await getFunctionErrorMessage(visionError));
+      }
+      if (!data) {
+        throw new Error('Image identification returned no result.');
+      }
       if (requestId !== visionRequestIdRef.current) return;
 
+      if (data.isProhibited === true) {
+        setImages((current) => current.filter((image) => image.angle !== 'front'));
+        frontPhotoFileRef.current = null;
+        setFrontPhotoAvailableForScan(false);
+        blockedPhotoPathRef.current = frontPhotoStoragePathRef.current;
+        frontPhotoStoragePathRef.current = null;
+        if (titleAutoSuggestedRef.current && !titleManuallyEditedRef.current) {
+          titleValueRef.current = '';
+          titleAutoSuggestedRef.current = false;
+          setListingTitle('');
+          setTitleLensSuggested(false);
+        }
+        if (descriptionAutoSuggestedRef.current && !descriptionManuallyEditedRef.current) {
+          descriptionValueRef.current = '';
+          descriptionAutoSuggestedRef.current = false;
+          setListingDesc('');
+        }
+        if (eraVisionSuggested && !eraManuallyEditedRef.current) {
+          setListingEra('');
+          setEraVisionSuggested(false);
+        }
+        if (materialVisionSuggested && !materialManuallyEditedRef.current) {
+          setListingMaterial('');
+          setCustomMaterial('');
+          setMaterialVisionSuggested(false);
+        }
+        setProhibitedError({
+          category: PROHIBITED_CATEGORY_LABELS.find((category) => category === data.prohibitedCategory) || null,
+          reason: typeof data.prohibitedReason === 'string' && data.prohibitedReason.trim()
+            ? data.prohibitedReason.trim().slice(0, 240)
+            : 'This image appears to contain a prohibited item.',
+        });
+        setVisionStatus('no-match');
+        setVisionSuggestedTitle(null);
+        setVisionAlternatives([]);
+        setMatchedPagesCount(null);
+        await removeBlockedPhotoFromStorage();
+        return;
+      }
+      if (data.isProhibited !== false || data.moderationChecked !== true) {
+        throw new Error('Photo safety checks did not run. Confirm the Edge Function is deployed and a provider key is configured, then retry.');
+      }
+
+      setProhibitedError(null);
+      setFrontPhotoVerified(true);
       const suggestedTitle = typeof data.suggestedTitle === 'string' ? data.suggestedTitle.trim() : '';
       const suggestedDescription = typeof data.suggestedDescription === 'string'
         ? data.suggestedDescription.trim()
@@ -396,10 +527,16 @@ export function SellPage({ listingId }: { listingId?: string }) {
         setListingDesc(suggestedDescription);
       }
       setVisionStatus('matched');
-    } catch {
+    } catch (scanError) {
       if (requestId === visionRequestIdRef.current) {
         setVisionAlternatives([]);
         setMatchedPagesCount(null);
+        setFrontPhotoVerified(false);
+        setFrontPhotoVerificationError(
+          scanError instanceof Error
+            ? scanError.message
+            : 'Could not verify the Front photo. Re-scan it before publishing.',
+        );
         setVisionStatus('no-match');
       }
     }
@@ -429,6 +566,11 @@ export function SellPage({ listingId }: { listingId?: string }) {
   }
 
   async function handleImageUpload(files: FileList, angle: ImageAngle) {
+    if (blockedPhotoPathRef.current) {
+      setUploadError('Retry blocked-photo cleanup before uploading another image.');
+      return;
+    }
+
     setUploading(true);
     setUploadError(null);
 
@@ -469,6 +611,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
       });
       if (angle === 'front') {
         frontPhotoFileRef.current = file;
+        frontPhotoStoragePathRef.current = filePath;
         setFrontPhotoAvailableForScan(true);
         void scanFrontPhoto(file);
       }
@@ -484,6 +627,9 @@ export function SellPage({ listingId }: { listingId?: string }) {
     if (angle === 'front') {
       frontPhotoFileRef.current = null;
       setFrontPhotoAvailableForScan(false);
+      setFrontPhotoVerified(false);
+      setProhibitedError(null);
+      setFrontPhotoVerificationError(null);
       visionRequestIdRef.current += 1;
       setVisionStatus('idle');
       setVisionSuggestedTitle(null);
@@ -559,8 +705,24 @@ export function SellPage({ listingId }: { listingId?: string }) {
     setSubmitting(true);
     setError(null);
 
+    if (blockedPhotoPathRef.current) {
+      setError(blockedPhotoCleanupError || 'Remove the blocked photo from storage before publishing.');
+      setSubmitting(false);
+      return;
+    }
     if (!isEditingListing && !hasAllRequired) {
       setError('Please upload all required photos: Front, Back, and Flaw/Damage.');
+      setSubmitting(false);
+      return;
+    }
+    if (isEditingListing && canEditImageMetadata && !images.some((image) => image.angle === 'front')) {
+      setError('Keep a Front product photo.');
+      setSubmitting(false);
+      return;
+    }
+    if ((!isEditingListing || frontPhotoAvailableForScan) && !frontPhotoVerified) {
+      setError(frontPhotoVerificationError
+        || 'The Front photo must pass the automated safety check before you can publish.');
       setSubmitting(false);
       return;
     }
@@ -732,6 +894,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
       return;
     }
 
+    frontPhotoStoragePathRef.current = null;
     setSuccess(true);
     setSubmitting(false);
   }
@@ -764,7 +927,11 @@ export function SellPage({ listingId }: { listingId?: string }) {
               titleAutoSuggestedRef.current = false;
               descriptionAutoSuggestedRef.current = false;
               frontPhotoFileRef.current = null;
+              frontPhotoStoragePathRef.current = null;
               visionRequestIdRef.current += 1;
+              setFrontPhotoVerified(false);
+              setProhibitedError(null);
+              setFrontPhotoVerificationError(null);
               setVisionStatus('idle');
               setVisionSuggestedTitle(null);
               setVisionAlternatives([]);
@@ -933,6 +1100,39 @@ export function SellPage({ listingId }: { listingId?: string }) {
             </p>
           </div>
 
+          {prohibitedError && (
+            <div role="alert" className="mb-4 flex gap-3 rounded-xl border-2 border-terracotta-300 bg-terracotta-50 p-4 text-terracotta-900">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-terracotta-700" />
+              <div>
+                <h3 className="text-sm font-bold">
+                  Listing blocked ({prohibitedError.category || 'Prohibited Item'})
+                </h3>
+                <p className="mt-1 text-sm">{prohibitedError.reason}</p>
+                <p className="mt-1 text-xs">
+                  The photo was removed from this listing. Upload a compliant Front photo; publishing stays blocked until it passes the automated check.
+                </p>
+              </div>
+            </div>
+          )}
+          {frontPhotoVerificationError && (
+            <p role="alert" className="mb-4 rounded-lg border border-terracotta-200 bg-terracotta-50 p-3 text-xs text-terracotta-800">
+              Could not verify the Front photo: {frontPhotoVerificationError} Use Re-scan Photo to try again.
+            </p>
+          )}
+          {blockedPhotoCleanupError && (
+            <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-terracotta-300 bg-terracotta-50 p-3 text-xs text-terracotta-800">
+              <span>{blockedPhotoCleanupError} Publishing is blocked until cleanup succeeds.</span>
+              <button
+                type="button"
+                onClick={() => void removeBlockedPhotoFromStorage()}
+                disabled={blockedPhotoCleanupLoading}
+                className="btn-secondary px-3 py-1.5 text-xs"
+              >
+                {blockedPhotoCleanupLoading ? 'Removing…' : 'Retry cleanup'}
+              </button>
+            </div>
+          )}
+
           <form onSubmit={handleCreateListing} className="space-y-4">
             <div>
               <label className="text-xs font-medium text-ink-700 mb-1.5 block" htmlFor="listing-title">Item Title *</label>
@@ -956,10 +1156,17 @@ export function SellPage({ listingId }: { listingId?: string }) {
                 )}
               </div>
               {visionStatus === 'scanning' && (
-                <p role="status" className="mt-2 text-xs text-ink-500">Scanning image for similar items on the web...</p>
+                <p role="status" className="mt-2 text-xs text-ink-500">
+                  Checking the Front photo for prohibited content and identifying the item…
+                </p>
               )}
-              {visionStatus === 'no-match' && (
+              {visionStatus === 'no-match' && !prohibitedError && !frontPhotoVerificationError && (
                 <p className="mt-2 text-xs text-ink-400">No exact web match found — enter title manually</p>
+              )}
+              {frontPhotoAvailableForScan && frontPhotoVerified && (
+                <p role="status" className="mt-2 text-xs font-medium text-sage-700">
+                  Front photo passed the automated content check.
+                </p>
               )}
               {visionStatus === 'matched' && matchedPagesCount !== null && matchedPagesCount > 0 && (
                 <p className="mt-2 text-xs text-ink-400">Similar items found on {matchedPagesCount} web page{matchedPagesCount === 1 ? '' : 's'}.</p>
@@ -1075,6 +1282,11 @@ export function SellPage({ listingId }: { listingId?: string }) {
               {uploadError && (
                 <p className="text-xs text-terracotta-600 flex items-center gap-1">
                   <AlertTriangle className="w-3 h-3" />{uploadError}
+                </p>
+              )}
+              {prohibitedError && (
+                <p className="text-xs font-medium text-terracotta-700">
+                  Upload another Front photo after reviewing the warning above.
                 </p>
               )}
               <p className="text-[10px] text-ink-400">
@@ -1282,7 +1494,16 @@ export function SellPage({ listingId }: { listingId?: string }) {
                   Cancel
                 </button>
               )}
-              <button type="submit" disabled={submitting || uploading} className="btn-primary flex-1 py-3">
+              <button
+                type="submit"
+                disabled={submitting
+                  || uploading
+                  || prohibitedError !== null
+                  || blockedPhotoCleanupError !== null
+                  || blockedPhotoCleanupLoading
+                  || (frontPhotoAvailableForScan && !frontPhotoVerified)}
+                className="btn-primary flex-1 py-3"
+              >
                 {submitting ? (isEditingListing ? 'Saving…' : 'Publishing...') : isEditingListing ? 'Save Changes' : 'Publish Listing'}
               </button>
             </div>

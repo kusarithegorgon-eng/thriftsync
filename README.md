@@ -463,13 +463,32 @@ updated `paymongo-checkout` Edge Function and schedule the PayMongo cleanup job
 described above so expired payment sessions are checked before unpaid auction
 orders are released.
 
-Apply
-[`vision and marketplace expiration migration`](./supabase/migrations/20261208190000_vision_product_attributes_and_marketplace_expiration.sql)
-and deploy the updated `identify-product-vision` Edge Function:
+Apply the
+[`vision and marketplace expiration migration`](./supabase/migrations/20261208190000_vision_product_attributes_and_marketplace_expiration.sql),
+then configure at least one photo-moderation provider as a Supabase Edge Function
+secret (never add these server-side keys to the Vite `.env`), and deploy the
+updated `identify-product-vision` Edge Function:
 
 ```sh
+npx supabase secrets set GOOGLE_CLOUD_VISION_API_KEY=<google-vision-api-key> --project-ref <project-ref>
+# Optional fallback provider:
+npx supabase secrets set GROQ_API_KEY=<groq-api-key> --project-ref <project-ref>
 npx supabase functions deploy identify-product-vision --project-ref <project-ref>
 ```
+
+Enable the Google Cloud Vision API for its key. At least one provider secret
+must be configured; otherwise the function returns `MODERATION_UNAVAILABLE`
+and the Add Product form remains blocked until a verified scan succeeds.
+The Front-photo check reports one of seven policy categories: weapons and
+explosives (including pyrotechnics, airsoft/BB guns, and defensive sprays);
+drugs, paraphernalia, vape refills, hookah, and tobacco; sensitive identity or
+financial documents and restricted police insignia; alcohol and age-restricted
+goods; prescription/controlled medicines and hazardous materials; protected
+wildlife products and cultural/archaeological artifacts; or explicit and
+violent content. Counterfeit, stolen, recalled, and unlawful-provenance claims
+are not determined from appearance alone and require human review. Apparel-context
+labels such as camouflage, cargo pants, jackets, watches, and belts require a
+prohibited label/object score of at least 0.78 to avoid false positives.
 
 Product photo suggestions now include the standardized Era and Material
 when the detected labels/entities provide enough evidence; sellers can
