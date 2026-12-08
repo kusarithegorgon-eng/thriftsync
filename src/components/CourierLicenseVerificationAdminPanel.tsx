@@ -8,7 +8,7 @@ type Submission = {
   document_type: 'drivers_license';
   document_path: string | null;
   status: 'pending' | 'needs_review' | 'failed' | 'approved' | 'rejected';
-  verification_method: 'manual' | 'smile_id' | 'groq_vision';
+  verification_method: 'manual' | 'smile_id' | 'groq_vision' | 'demo';
   provider_job_id: string | null;
   provider_status: string | null;
   provider_reason: string | null;
@@ -235,7 +235,9 @@ export function CourierLicenseVerificationAdminPanel() {
                     Driver’s license · Submitted {new Date(submission.submitted_at).toLocaleString()}
                   </p>
                   <p className="text-xs text-ink-500">
-                    Verification: {submission.verification_method === 'groq_vision'
+                    Verification: {submission.verification_method === 'demo'
+                      ? 'Development/demo simulation — no document checked'
+                      : submission.verification_method === 'groq_vision'
                       ? 'Automated image check'
                       : submission.verification_method === 'smile_id'
                         ? 'Automated check'

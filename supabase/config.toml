@@ -22,6 +22,9 @@ verify_jwt = false
 [functions.identify-product-vision]
 verify_jwt = true
 
+[functions.simulate-courier-license]
+verify_jwt = false
+
 [auth.email]
 enable_signup = true
 enable_confirmations = true

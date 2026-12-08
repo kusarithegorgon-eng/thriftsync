@@ -7,7 +7,7 @@ import { SmileIdVerificationFlow } from '@/components/SmileIdVerificationFlow';
 type CourierLicenseSubmission = {
   id: string;
   status: 'pending' | 'needs_review' | 'failed' | 'approved' | 'rejected';
-  verification_method: 'manual' | 'smile_id' | 'groq_vision';
+  verification_method: 'manual' | 'smile_id' | 'groq_vision' | 'demo';
   provider_status: string | null;
   provider_reason: string | null;
   document_confirmed: boolean;
@@ -19,13 +19,16 @@ type CourierLicenseSubmission = {
 
 type CourierLicenseVerificationPanelProps = {
   onStatusChange: (verified: boolean, loaded: boolean) => void;
+  refreshToken: number;
 };
 
 export function CourierLicenseVerificationPanel({
   onStatusChange,
+  refreshToken,
 }: CourierLicenseVerificationPanelProps) {
   const { user } = useAuth();
   const [submissions, setSubmissions] = useState<CourierLicenseSubmission[]>([]);
+  const [expandedApprovalId, setExpandedApprovalId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [manualReviewRequested, setManualReviewRequested] = useState(false);
   const [manualFile, setManualFile] = useState<File | null>(null);
@@ -76,6 +79,10 @@ export function CourierLicenseVerificationPanel({
     void loadSubmissions(true);
   }, [loadSubmissions]);
 
+  useEffect(() => {
+    if (refreshToken > 0) void loadSubmissions();
+  }, [loadSubmissions, refreshToken]);
+
   const latestSubmission = submissions[0] || null;
   const currentApproval = submissions.find((submission) => (
     submission.status === 'approved'
@@ -83,6 +90,9 @@ export function CourierLicenseVerificationPanel({
     && submission.verified_expires_on !== null
     && submission.verified_expires_on >= new Date().toISOString().slice(0, 10)
   ));
+  const latestSubmissionRejected = latestSubmission?.status === 'rejected';
+  const approvalDetailsExpanded = currentApproval !== undefined
+    && expandedApprovalId === currentApproval.id;
 
   const shouldPollSubmissions = latestSubmission?.status === 'pending'
     || latestSubmission?.status === 'needs_review';
@@ -138,6 +148,41 @@ export function CourierLicenseVerificationPanel({
     }
   }
 
+  if (loading && submissions.length === 0) {
+    return (
+      <section className="card mb-6 px-4 py-3">
+        <p className="text-xs text-ink-500">Checking license status…</p>
+      </section>
+    );
+  }
+
+  if (currentApproval && !approvalDetailsExpanded && !latestSubmissionRejected) {
+    return (
+      <section className="card mb-6 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="text-xs font-medium text-ink-700">Driver license</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-sage-50 px-2 py-1 text-xs font-semibold text-sage-700">
+              <BadgeCheck className="h-3.5 w-3.5" />
+              {currentApproval.verification_method === 'demo' ? 'Demo verified' : 'Verified'}
+            </span>
+            <span className="text-xs text-ink-600">
+              Expires {new Date(`${currentApproval.verified_expires_on}T00:00:00`).toLocaleDateString()}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpandedApprovalId(currentApproval.id)}
+            className="btn-secondary px-3 py-1.5 text-xs"
+          >
+            Details
+          </button>
+        </div>
+        {error && <p role="alert" className="mt-2 text-xs text-terracotta-700">{error}</p>}
+      </section>
+    );
+  }
+
   return (
     <section className="card mb-6 p-4">
       <div className="flex items-start gap-3">
@@ -145,10 +190,20 @@ export function CourierLicenseVerificationPanel({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold text-ink-900">Courier driver license verification</h2>
-            {currentApproval && (
+            {currentApproval && !latestSubmissionRejected && (
               <span className="inline-flex items-center gap-1 rounded-full bg-sage-50 px-2 py-0.5 text-[10px] font-medium text-sage-700">
-                <BadgeCheck className="h-3 w-3" /> Verified
+                <BadgeCheck className="h-3 w-3" />
+                {currentApproval.verification_method === 'demo' ? 'Demo only' : 'Verified'}
               </span>
+            )}
+            {currentApproval && !latestSubmissionRejected && (
+              <button
+                type="button"
+                onClick={() => setExpandedApprovalId(null)}
+                className="btn-secondary ml-auto px-3 py-1 text-xs"
+              >
+                Reset
+              </button>
             )}
           </div>
           <p className="mt-1 text-xs text-ink-500">
@@ -160,7 +215,10 @@ export function CourierLicenseVerificationPanel({
             <>
               {currentApproval && (
                 <p className="mt-3 text-xs text-sage-700">
-                  Your license is approved through {new Date(`${currentApproval.verified_expires_on}T00:00:00`).toLocaleDateString()}.
+                  {currentApproval.verification_method === 'demo'
+                    ? 'A development/demo approval is active; no real license was checked. Simulation expires '
+                    : 'Your license is approved through '}
+                  {new Date(`${currentApproval.verified_expires_on}T00:00:00`).toLocaleDateString()}.
                 </p>
               )}
               {latestSubmission?.status === 'pending' && (
@@ -180,8 +238,11 @@ export function CourierLicenseVerificationPanel({
                   {currentApproval && ' Your current approved license remains active until its expiry date.'}
                 </p>
               )}
-              {latestSubmission?.status === 'rejected' && latestSubmission.review_note && (
-                <p className="mt-3 text-xs text-terracotta-700">Review note: {latestSubmission.review_note}</p>
+              {latestSubmission?.status === 'rejected' && (
+                <p className="mt-3 text-xs text-terracotta-700">
+                  Your latest driver license submission was rejected.
+                  {latestSubmission.review_note ? ` Review note: ${latestSubmission.review_note}` : ''}
+                </p>
               )}
               {latestSubmission?.status === 'failed' && (
                 <p className="mt-3 text-xs text-terracotta-700">

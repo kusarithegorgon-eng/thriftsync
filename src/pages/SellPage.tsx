@@ -19,6 +19,8 @@ type ProductVisionSuggestions = {
   alternativeTitles: string[];
   suggestedDescription: string | null;
   detectedBrand: string | null;
+  suggestedEra: string | null;
+  suggestedMaterial: string | null;
   matchedPagesCount: number;
 };
 
@@ -138,12 +140,16 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const [visionSuggestedTitle, setVisionSuggestedTitle] = useState<string | null>(null);
   const [visionAlternatives, setVisionAlternatives] = useState<string[]>([]);
   const [matchedPagesCount, setMatchedPagesCount] = useState<number | null>(null);
+  const [eraVisionSuggested, setEraVisionSuggested] = useState(false);
+  const [materialVisionSuggested, setMaterialVisionSuggested] = useState(false);
   const [titleLensSuggested, setTitleLensSuggested] = useState(false);
   const [frontPhotoAvailableForScan, setFrontPhotoAvailableForScan] = useState(false);
   const titleValueRef = useRef('');
   const descriptionValueRef = useRef('');
   const titleManuallyEditedRef = useRef(false);
   const descriptionManuallyEditedRef = useRef(false);
+  const eraManuallyEditedRef = useRef(false);
+  const materialManuallyEditedRef = useRef(false);
   const titleAutoSuggestedRef = useRef(false);
   const descriptionAutoSuggestedRef = useRef(false);
   const frontPhotoFileRef = useRef<File | null>(null);
@@ -212,6 +218,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
         descriptionValueRef.current = listing.description || '';
         titleManuallyEditedRef.current = true;
         descriptionManuallyEditedRef.current = true;
+        eraManuallyEditedRef.current = Boolean(listing.era);
+        materialManuallyEditedRef.current = Boolean(listing.material);
         titleAutoSuggestedRef.current = false;
         descriptionAutoSuggestedRef.current = false;
         frontPhotoFileRef.current = null;
@@ -228,6 +236,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
         setListingDesc(listing.description || '');
         setListingPrice(String(listing.price));
         setListingEra(ERA_OPTIONS.includes(listing.era || '') ? listing.era || '' : '');
+        setEraVisionSuggested(false);
         setListingCategory(listing.category || '');
         setListingCondition(listing.condition_grade || '');
         const existingDefect = listing.defect_disclosure || '';
@@ -248,6 +257,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
             ? existingMaterial
             : 'Others';
         setListingMaterial(materialOption);
+        setMaterialVisionSuggested(false);
         setCustomMaterial(materialOption === 'Others' ? existingMaterial : '');
         setListingType(listing.listing_type);
         setBarterEnabled(listing.barter_enabled);
@@ -334,6 +344,14 @@ export function SellPage({ listingId }: { listingId?: string }) {
       const suggestedDescription = typeof data.suggestedDescription === 'string'
         ? data.suggestedDescription.trim()
         : '';
+      const suggestedEra = typeof data.suggestedEra === 'string' && ERA_OPTIONS.includes(data.suggestedEra)
+        ? data.suggestedEra
+        : '';
+      const suggestedMaterial = typeof data.suggestedMaterial === 'string'
+        && MATERIAL_OPTIONS.includes(data.suggestedMaterial)
+        && data.suggestedMaterial !== 'Others'
+        ? data.suggestedMaterial
+        : '';
       const alternatives = Array.isArray(data.alternativeTitles)
         ? data.alternativeTitles.filter((title): title is string => typeof title === 'string' && Boolean(title.trim()))
         : [];
@@ -344,6 +362,16 @@ export function SellPage({ listingId }: { listingId?: string }) {
           ? Math.max(0, data.matchedPagesCount)
           : null,
       );
+
+      if (suggestedEra && !eraManuallyEditedRef.current) {
+        setListingEra(suggestedEra);
+        setEraVisionSuggested(true);
+      }
+      if (suggestedMaterial && !materialManuallyEditedRef.current) {
+        setListingMaterial(suggestedMaterial);
+        setCustomMaterial('');
+        setMaterialVisionSuggested(true);
+      }
 
       if (!suggestedTitle) {
         setVisionStatus('no-match');
@@ -731,6 +759,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
               descriptionValueRef.current = '';
               titleManuallyEditedRef.current = false;
               descriptionManuallyEditedRef.current = false;
+              eraManuallyEditedRef.current = false;
+              materialManuallyEditedRef.current = false;
               titleAutoSuggestedRef.current = false;
               descriptionAutoSuggestedRef.current = false;
               frontPhotoFileRef.current = null;
@@ -739,18 +769,22 @@ export function SellPage({ listingId }: { listingId?: string }) {
               setVisionSuggestedTitle(null);
               setVisionAlternatives([]);
               setMatchedPagesCount(null);
+              setEraVisionSuggested(false);
+              setMaterialVisionSuggested(false);
               setTitleLensSuggested(false);
               setFrontPhotoAvailableForScan(false);
               setListingTitle('');
               setListingDesc('');
               setListingPrice('');
               setListingEra('');
+              setEraVisionSuggested(false);
               setListingCategory('');
               setListingCondition('');
               setDefectDisclosure('');
               setCustomDefectDisclosure('');
               setPhotoAttested(false);
               setListingMaterial('');
+              setMaterialVisionSuggested(false);
               setCustomMaterial('');
               setListingType('fixed');
               setAuctionMode('ENGLISH');
@@ -1145,10 +1179,22 @@ export function SellPage({ listingId }: { listingId?: string }) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-medium text-ink-700 mb-1.5 block">Era *</label>
-                <select value={listingEra} onChange={(e) => setListingEra(e.target.value)} className="input-field" required>
+                <select
+                  value={listingEra}
+                  onChange={(event) => {
+                    eraManuallyEditedRef.current = true;
+                    setEraVisionSuggested(false);
+                    setListingEra(event.target.value);
+                  }}
+                  className="input-field"
+                  required
+                >
                   <option value="">Select era...</option>
                   {ERA_OPTIONS.map((era) => <option key={era} value={era}>{era}</option>)}
                 </select>
+                {eraVisionSuggested && (
+                  <p className="mt-1 text-[11px] text-ink-500">Suggested from the product photo; review or change it.</p>
+                )}
               </div>
               <div>
                 <label className="text-xs font-medium text-ink-700 mb-1.5 block">Category *</label>
@@ -1171,6 +1217,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
                 <select
                   value={listingMaterial}
                   onChange={(event) => {
+                    materialManuallyEditedRef.current = true;
+                    setMaterialVisionSuggested(false);
                     setListingMaterial(event.target.value);
                     if (event.target.value !== 'Others') setCustomMaterial('');
                   }}
@@ -1180,6 +1228,9 @@ export function SellPage({ listingId }: { listingId?: string }) {
                   <option value="">Select material...</option>
                   {MATERIAL_OPTIONS.map((material) => <option key={material} value={material}>{material}</option>)}
                 </select>
+                {materialVisionSuggested && (
+                  <p className="mt-1 text-[11px] text-ink-500">Suggested from the product photo; review or change it.</p>
+                )}
                 {listingMaterial === 'Others' && (
                   <input
                     type="text"

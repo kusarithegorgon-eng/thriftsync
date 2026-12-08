@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { TrendingUp, Package, DollarSign, Eye, Gavel, Plus, ArrowRight, Clock, Truck, Share2, ArrowLeftRight, Store, Pencil, Star, RotateCcw, XCircle, ShieldCheck } from 'lucide-react';
+import { TrendingUp, Package, DollarSign, Eye, Gavel, Plus, ArrowRight, Clock, Truck, Share2, ArrowLeftRight, Pencil, Star, RotateCcw, XCircle, ShieldCheck } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { supabase, type Listing, type Boutique, type Order, type Profile, type DeliveryJobEvent } from '@/lib/supabase';
@@ -14,10 +14,14 @@ import { SellerSalesCsvExport } from '@/components/SellerSalesCsvExport';
 import { BoutiqueOperatingHoursFields, DEFAULT_STORE_HOURS } from '@/components/BoutiqueOperatingHoursFields';
 
 const SELLER_ORDER_PAGE_SIZE = 10;
+const SELLER_LISTING_PAGE_SIZE = 5;
+
+type DashboardTab = 'inventory' | 'orders' | 'settings';
+type ListingStatusFilter = 'all' | 'active' | 'sold' | 'exchanged';
 
 type SellerOrder = Order & {
   listings: Pick<Listing, 'title'> | null;
-  profiles: Pick<Profile, 'display_name'> | null;
+  buyer: Pick<Profile, 'display_name'> | null;
 };
 type SellerCourierPickupInfo = {
   pickup_code: string;
@@ -57,6 +61,9 @@ export function DashboardPage() {
   const { user, profile, loading: authLoading } = useAuth();
   const [boutique, setBoutique] = useState<Boutique | null>(null);
   const [listings, setListings] = useState<Listing[]>([]);
+  const [dashboardTab, setDashboardTab] = useState<DashboardTab>('inventory');
+  const [listingStatusFilter, setListingStatusFilter] = useState<ListingStatusFilter>('all');
+  const [listingPage, setListingPage] = useState(0);
   const [orders, setOrders] = useState<SellerOrder[]>([]);
   const [orderCount, setOrderCount] = useState(0);
   const [orderPage, setOrderPage] = useState(0);
@@ -227,7 +234,7 @@ export function DashboardPage() {
       setOrderLoadError(null);
       let query = supabase
         .from('orders')
-        .select('*, listings(title), profiles(display_name)', { count: 'exact' })
+        .select('*, listings(title), buyer:profiles!orders_buyer_id_fkey(display_name)', { count: 'exact' })
         .eq('boutique_id', boutique.id)
         .order('created_at', { ascending: false })
         .range(orderPage * SELLER_ORDER_PAGE_SIZE, (orderPage + 1) * SELLER_ORDER_PAGE_SIZE - 1);
@@ -599,6 +606,15 @@ export function DashboardPage() {
   }
 
   const activeListings = listings.filter((l) => l.status === 'active');
+  const filteredListings = listingStatusFilter === 'all'
+    ? listings
+    : listings.filter((listing) => listing.status === listingStatusFilter);
+  const listingPageCount = Math.max(1, Math.ceil(filteredListings.length / SELLER_LISTING_PAGE_SIZE));
+  const currentListingPage = Math.min(listingPage, listingPageCount - 1);
+  const visibleListings = filteredListings.slice(
+    currentListingPage * SELLER_LISTING_PAGE_SIZE,
+    (currentListingPage + 1) * SELLER_LISTING_PAGE_SIZE,
+  );
   const totalViews = listings.reduce((sum, l) => sum + (l.views || 0), 0);
   const gmv = gmvTotal;
   const completionRate = Number(sellerAnalytics?.completion_rate || 0).toFixed(1);
@@ -643,7 +659,39 @@ export function DashboardPage() {
         <StatCard icon={<TrendingUp className="w-5 h-5" />} label="Completion Rate" value={`${completionRate}%`} color="terracotta" />
       </div>
 
-      <section className="card mb-6 p-4">
+      <div className="mb-6 flex flex-wrap gap-2 border-b border-ink-100" role="tablist" aria-label="Seller dashboard sections">
+        {([
+          ['inventory', 'Inventory & Analytics'],
+          ['orders', 'Orders & Couriers'],
+          ['settings', 'Boutique Hours & Settings'],
+        ] as const).map(([tab, label]) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            id={`dashboard-tab-${tab}`}
+            aria-controls={`dashboard-panel-${tab}`}
+            aria-selected={dashboardTab === tab}
+            onClick={() => setDashboardTab(tab)}
+            className={cn(
+              'border-b-2 px-3 py-2 text-sm font-medium',
+              dashboardTab === tab
+                ? 'border-terracotta-600 text-terracotta-700'
+                : 'border-transparent text-ink-500 hover:text-ink-800',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {dashboardTab === 'settings' && (
+      <section
+        id="dashboard-panel-settings"
+        role="tabpanel"
+        aria-labelledby="dashboard-tab-settings"
+        className="card mb-6 p-4"
+      >
         <div className="mb-3">
           <h2 className="text-sm font-medium text-ink-900">Boutique operating hours</h2>
           <p className="mt-1 text-xs text-ink-500">Manage weekly hours separately from your product listings. Thrift Crawl visitors use these to plan arrival times.</p>
@@ -662,56 +710,98 @@ export function DashboardPage() {
           </button>
         </div>
       </section>
+      )}
 
-      <div className="mb-6 grid gap-4 lg:grid-cols-3">
-        <section className="card p-4">
-          <h2 className="text-sm font-medium text-ink-900">Popular categories</h2>
-          <p className="mb-3 mt-1 text-[10px] text-ink-500">Completed sales by listing category</p>
-          {sellerAnalytics?.category_sales.length ? (
-            <ul className="space-y-2">
-              {sellerAnalytics.category_sales.map((category) => (
-                <li key={category.category} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate text-ink-700">{category.category} · {category.completed_orders} orders</span>
-                  <span className="shrink-0 font-medium text-ink-900">{formatPrice(category.completed_sales)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-xs text-ink-500">Completed sales will appear here.</p>}
-        </section>
-        <section className="card p-4">
-          <h2 className="text-sm font-medium text-ink-900">Inventory status</h2>
-          <p className="mb-3 mt-1 text-[10px] text-ink-500">Current listing counts</p>
-          {sellerAnalytics?.inventory_status.length ? (
-            <ul className="space-y-2">
-              {sellerAnalytics.inventory_status.map((entry) => (
-                <li key={entry.status} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="capitalize text-ink-700">{entry.status.replace(/_/g, ' ')}</span>
-                  <span className="font-medium text-ink-900">{entry.count}</span>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-xs text-ink-500">No listings yet.</p>}
-        </section>
-        <section className="card p-4">
-          <h2 className="text-sm font-medium text-ink-900">Buyer engagement</h2>
-          <p className="mb-3 mt-1 text-[10px] text-ink-500">All-time activity across your listings</p>
-          <dl className="space-y-2 text-xs">
-            <div className="flex justify-between gap-2"><dt className="text-ink-700">Product views</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.total_views ?? totalViews}</dd></div>
-            <div className="flex justify-between gap-2"><dt className="text-ink-700">Completed buyers</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.unique_buyers ?? 0}</dd></div>
-            <div className="flex justify-between gap-2"><dt className="text-ink-700">Wishlist saves</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.wishlist_saves ?? 0}</dd></div>
-            <div className="mt-2 border-t border-ink-100 pt-2 text-ink-500">
-              {sellerAnalytics?.completed_order_count ?? 0} completed of {sellerAnalytics?.order_count ?? 0} orders
-            </div>
-          </dl>
-        </section>
-      </div>
+      {dashboardTab === 'inventory' && (
+      <>
+      {salesSummaryError && (
+        <p role="alert" className="mb-4 rounded-lg bg-terracotta-50 p-3 text-xs text-terracotta-700">
+          {salesSummaryError}
+        </p>
+      )}
+      <div
+        id="dashboard-panel-inventory"
+        role="tabpanel"
+        aria-labelledby="dashboard-tab-inventory"
+        className="mb-6"
+      >
+        <div className="mb-6 grid gap-4 lg:grid-cols-3">
+          <section className="card p-4">
+            <h2 className="text-sm font-medium text-ink-900">Popular categories</h2>
+            <p className="mb-3 mt-1 text-[10px] text-ink-500">Completed sales by listing category</p>
+            {sellerAnalytics?.category_sales.length ? (
+              <ul className="space-y-2">
+                {sellerAnalytics.category_sales.map((category) => (
+                  <li key={category.category} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-ink-700">{category.category} · {category.completed_orders} orders</span>
+                    <span className="shrink-0 font-medium text-ink-900">{formatPrice(category.completed_sales)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-xs text-ink-500">Completed sales will appear here.</p>}
+          </section>
+          <section className="card p-4">
+            <h2 className="text-sm font-medium text-ink-900">Inventory status</h2>
+            <p className="mb-3 mt-1 text-[10px] text-ink-500">Current listing counts</p>
+            {sellerAnalytics?.inventory_status.length ? (
+              <ul className="space-y-2">
+                {sellerAnalytics.inventory_status.map((entry) => (
+                  <li key={entry.status} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="capitalize text-ink-700">{entry.status.replace(/_/g, ' ')}</span>
+                    <span className="font-medium text-ink-900">{entry.count}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-xs text-ink-500">No listings yet.</p>}
+          </section>
+          <section className="card p-4">
+            <h2 className="text-sm font-medium text-ink-900">Buyer engagement</h2>
+            <p className="mb-3 mt-1 text-[10px] text-ink-500">All-time activity across your listings</p>
+            <dl className="space-y-2 text-xs">
+              <div className="flex justify-between gap-2"><dt className="text-ink-700">Product views</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.total_views ?? totalViews}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-ink-700">Completed buyers</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.unique_buyers ?? 0}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-ink-700">Wishlist saves</dt><dd className="font-medium text-ink-900">{sellerAnalytics?.buyer_engagement.wishlist_saves ?? 0}</dd></div>
+              <div className="mt-2 border-t border-ink-100 pt-2 text-ink-500">
+                {sellerAnalytics?.completed_order_count ?? 0} completed of {sellerAnalytics?.order_count ?? 0} orders
+              </div>
+            </dl>
+          </section>
+        </div>
 
-      <div className="grid lg:grid-cols-3 gap-6">
-        {/* Listings table */}
-        <div className="lg:col-span-2">
-          <div className="card overflow-hidden">
-            <div className="p-4 border-b border-ink-100">
+        <div className="card overflow-hidden">
+            <div className="flex flex-col gap-3 border-b border-ink-100 p-4 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="text-sm font-medium text-ink-900">Your Listings</h2>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter listings by status">
+                {([
+                  ['all', 'All'],
+                  ['active', 'Active'],
+                  ['sold', 'Sold'],
+                  ['exchanged', 'Exchanged'],
+                ] as const).map(([status, label]) => {
+                  const count = status === 'all'
+                    ? listings.length
+                    : listings.filter((listing) => listing.status === status).length;
+                  return (
+                    <button
+                      key={status}
+                      type="button"
+                      aria-pressed={listingStatusFilter === status}
+                      onClick={() => {
+                        setListingStatusFilter(status);
+                        setListingPage(0);
+                      }}
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-xs font-medium',
+                        listingStatusFilter === status
+                          ? 'border-terracotta-200 bg-terracotta-50 text-terracotta-700'
+                          : 'border-ink-200 text-ink-600 hover:bg-ink-50',
+                      )}
+                    >
+                      {label} <span className="ml-1 text-[10px]">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <div className="divide-y divide-ink-100">
               {listings.length === 0 ? (
@@ -719,6 +809,10 @@ export function DashboardPage() {
                   <p className="text-sm text-ink-500 mb-3">No listings yet</p>
                   <button onClick={() => navigate({ name: 'sell' })} className="btn-secondary">Create your first listing</button>
                 </div>
+              ) : filteredListings.length === 0 ? (
+                <p className="p-8 text-center text-sm text-ink-500">
+                  No {listingStatusFilter} listings.
+                </p>
               ) : (
                 <>
                 {moderationNoticeError && (
@@ -726,7 +820,7 @@ export function DashboardPage() {
                     {moderationNoticeError}
                   </p>
                 )}
-                {listings.map((listing) => (
+                {visibleListings.map((listing) => (
                   <div key={listing.id} className="p-3 flex items-center gap-3 hover:bg-ink-50 transition-colors">
                     <div className="w-12 h-14 rounded-lg overflow-hidden bg-ink-100 shrink-0">
                       {listing.images && listing.images[0] && (
@@ -860,11 +954,39 @@ export function DashboardPage() {
                 </>
               )}
             </div>
+            {filteredListings.length > SELLER_LISTING_PAGE_SIZE && (
+              <div className="flex items-center justify-between border-t border-ink-100 p-3">
+                <button
+                  type="button"
+                  onClick={() => setListingPage(Math.max(0, currentListingPage - 1))}
+                  disabled={currentListingPage === 0}
+                  className="btn-secondary px-2 py-1 text-xs disabled:opacity-50"
+                >
+                  Previous
+                </button>
+                <span className="text-xs text-ink-500">
+                  Page {currentListingPage + 1} of {listingPageCount}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setListingPage(Math.min(listingPageCount - 1, currentListingPage + 1))}
+                  disabled={currentListingPage + 1 >= listingPageCount}
+                  className="btn-secondary px-2 py-1 text-xs disabled:opacity-50"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         </div>
+      </>
+      )}
 
-        {/* Seller transaction history */}
-        <div className="lg:col-span-1">
+      {dashboardTab === 'orders' && (
+      <div id="dashboard-panel-orders" role="tabpanel" aria-labelledby="dashboard-tab-orders">
+        <div className="grid items-start gap-6 lg:grid-cols-3">
+          <div className="lg:col-span-2">
+            {/* Seller transaction history */}
           <div className="card overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 p-4">
               <div>
@@ -889,110 +1011,8 @@ export function DashboardPage() {
                 </select>
               </div>
             </div>
-            {boutique && (
-              <section className="border-b border-ink-100 bg-ink-50/50 p-4">
-                <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-medium text-ink-900">Your delivery drivers</h3>
-                    <p className="mt-1 text-xs text-ink-500">
-                      Drivers must have an administrator-approved, unexpired driver license before they can be activated or assigned.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void loadSellerCouriers()}
-                    disabled={courierManagementLoading}
-                    className="btn-secondary px-2 py-1 text-[10px]"
-                  >
-                    Refresh driver statuses
-                  </button>
-                </div>
-                <form onSubmit={(event) => void inviteCourier(event)} className="grid gap-2 sm:grid-cols-2">
-                  <input
-                    value={courierInviteName}
-                    onChange={(event) => setCourierInviteName(event.target.value)}
-                    placeholder="Driver's name"
-                    aria-label="Driver name"
-                    minLength={2}
-                    maxLength={80}
-                    required
-                    className="input-field text-xs"
-                  />
-                  <input
-                    type="email"
-                    value={courierInviteEmail}
-                    onChange={(event) => setCourierInviteEmail(event.target.value)}
-                    placeholder="Driver's email"
-                    aria-label="Driver email"
-                    maxLength={254}
-                    required
-                    className="input-field text-xs"
-                  />
-                  <button
-                    type="submit"
-                    disabled={courierInviteLoading || courierManagementLoading}
-                    className="btn-primary text-xs"
-                  >
-                    {courierInviteLoading ? 'Sending invite…' : 'Invite a new driver'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void linkExistingCourier()}
-                    disabled={courierInviteLoading || courierManagementLoading || !courierInviteEmail.trim()}
-                    className="btn-secondary text-xs"
-                  >
-                    Link existing courier by email
-                  </button>
-                </form>
-                {courierManagementError && (
-                  <p role="alert" className="mt-3 rounded-lg bg-terracotta-50 p-2 text-xs text-terracotta-700">
-                    {courierManagementError}
-                  </p>
-                )}
-                {courierManagementMessage && (
-                  <p role="status" className="mt-3 rounded-lg bg-sage-50 p-2 text-xs text-sage-700">
-                    {courierManagementMessage}
-                  </p>
-                )}
-                <div className="mt-3 divide-y divide-ink-100 rounded-lg border border-ink-100 bg-white">
-                  {courierManagementLoading ? (
-                    <p className="p-3 text-xs text-ink-500">Loading drivers…</p>
-                  ) : sellerCouriers.length === 0 ? (
-                    <p className="p-3 text-xs text-ink-500">No drivers are linked to your boutique yet.</p>
-                  ) : sellerCouriers.map((courier) => (
-                    <div key={courier.courier_id} className="flex items-center justify-between gap-3 p-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-medium text-ink-800">{courier.display_name || 'Unnamed driver'}</p>
-                        <p className="text-[10px] text-ink-500">
-                          {courier.account_role === 'courier' && courier.account_status === 'active'
-                            ? !courier.license_valid
-                              ? courier.license_status === 'pending'
-                                ? 'Driver license pending administrator review'
-                                : courier.license_status === 'approved' && courier.license_expires_on
-                                  ? `Driver license expired ${new Date(`${courier.license_expires_on}T00:00:00`).toLocaleDateString()}`
-                                  : 'Driver license verification required'
-                              : courier.is_active ? 'Verified and ready for assignments' : 'Verified but paused'
-                            : 'Account unavailable'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void toggleCourierActive(courier)}
-                        disabled={courier.account_role !== 'courier'
-                          || courier.account_status !== 'active'
-                          || (!courier.license_valid && !courier.is_active)}
-                        className="btn-secondary shrink-0 px-2 py-1 text-[10px]"
-                      >
-                        {courier.is_active ? 'Pause' : 'Reactivate'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
             {orderLoadError && <p role="alert" className="border-b border-terracotta-100 bg-terracotta-50 p-3 text-xs text-terracotta-700">{orderLoadError}</p>}
             {courierInfoError && <p role="alert" className="border-b border-terracotta-100 bg-terracotta-50 p-3 text-xs text-terracotta-700">{courierInfoError}</p>}
-            {salesSummaryError && <p role="alert" className="border-b border-terracotta-100 bg-terracotta-50 p-3 text-xs text-terracotta-700">{salesSummaryError}</p>}
             <div className="divide-y divide-ink-100">
               {orderLoading ? (
                 <div className="p-6 text-center text-xs text-ink-500">Loading transactions…</div>
@@ -1019,7 +1039,7 @@ export function DashboardPage() {
                       {order.listings?.title || 'Item'}
                     </p>
                     <p className="text-xs text-ink-600 truncate">
-                      Buyer: {order.profiles?.display_name || `Buyer ${order.buyer_id.slice(0, 8)}`}
+                      Buyer: {order.buyer?.display_name || `Buyer ${order.buyer_id.slice(0, 8)}`}
                     </p>
                     {order.payment_is_simulated && (
                       <p className="mt-1 text-[10px] font-medium text-gold-700">
@@ -1282,27 +1302,111 @@ export function DashboardPage() {
               </div>
             )}
           </div>
-
-          {/* Quick actions */}
-          <div className="card p-4 mt-4">
-            <h3 className="text-sm font-medium text-ink-900 mb-3">Quick Actions</h3>
-            <div className="space-y-2">
-              <button onClick={() => navigate({ name: 'sell' })} className="w-full flex items-center gap-2 p-2.5 rounded-lg hover:bg-ink-50 transition-colors text-sm text-ink-700">
-                <Plus className="w-4 h-4" /> Add new product
-              </button>
-              <button onClick={() => navigate({ name: 'boutique', slug: boutique.slug })} className="w-full flex items-center gap-2 p-2.5 rounded-lg hover:bg-ink-50 transition-colors text-sm text-ink-700">
-                <Eye className="w-4 h-4" /> View your boutique
-              </button>
-              <button onClick={() => setEditingSellerProfile(true)} className="w-full flex items-center gap-2 p-2.5 rounded-lg hover:bg-ink-50 transition-colors text-sm text-ink-700">
-                <Store className="w-4 h-4" /> Edit seller profile
-              </button>
-              <button onClick={() => navigate({ name: 'orders' })} className="w-full flex items-center gap-2 p-2.5 rounded-lg hover:bg-ink-50 transition-colors text-sm text-ink-700">
-                <Package className="w-4 h-4" /> View my purchases
-              </button>
-            </div>
           </div>
+          {boutique && (
+            <section className="card p-4">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-medium text-ink-900">Your Delivery Drivers</h2>
+                  <p className="mt-1 text-xs text-ink-500">
+                    Drivers need an approved, unexpired license before they can be activated or assigned.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadSellerCouriers()}
+                  disabled={courierManagementLoading}
+                  className="btn-secondary px-2 py-1 text-[10px]"
+                >
+                  Refresh
+                </button>
+              </div>
+              <form onSubmit={(event) => void inviteCourier(event)} className="grid gap-2">
+                <input
+                  value={courierInviteName}
+                  onChange={(event) => setCourierInviteName(event.target.value)}
+                  placeholder="Driver's name"
+                  aria-label="Driver name"
+                  minLength={2}
+                  maxLength={80}
+                  required
+                  className="input-field text-xs"
+                />
+                <input
+                  type="email"
+                  value={courierInviteEmail}
+                  onChange={(event) => setCourierInviteEmail(event.target.value)}
+                  placeholder="Driver's email"
+                  aria-label="Driver email"
+                  maxLength={254}
+                  required
+                  className="input-field text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={courierInviteLoading || courierManagementLoading}
+                  className="btn-primary text-xs"
+                >
+                  {courierInviteLoading ? 'Sending invite…' : 'Invite a new driver'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void linkExistingCourier()}
+                  disabled={courierInviteLoading || courierManagementLoading || !courierInviteEmail.trim()}
+                  className="btn-secondary text-xs"
+                >
+                  Link existing courier by email
+                </button>
+              </form>
+              {courierManagementError && (
+                <p role="alert" className="mt-3 rounded-lg bg-terracotta-50 p-2 text-xs text-terracotta-700">
+                  {courierManagementError}
+                </p>
+              )}
+              {courierManagementMessage && (
+                <p role="status" className="mt-3 rounded-lg bg-sage-50 p-2 text-xs text-sage-700">
+                  {courierManagementMessage}
+                </p>
+              )}
+              <div className="mt-3 divide-y divide-ink-100 rounded-lg border border-ink-100">
+                {courierManagementLoading ? (
+                  <p className="p-3 text-xs text-ink-500">Loading drivers…</p>
+                ) : sellerCouriers.length === 0 ? (
+                  <p className="p-3 text-xs text-ink-500">No drivers are linked to your boutique yet.</p>
+                ) : sellerCouriers.map((courier) => (
+                  <div key={courier.courier_id} className="flex items-center justify-between gap-3 p-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-ink-800">{courier.display_name || 'Unnamed driver'}</p>
+                      <p className="text-[10px] text-ink-500">
+                        {courier.account_role === 'courier' && courier.account_status === 'active'
+                          ? !courier.license_valid
+                            ? courier.license_status === 'pending'
+                              ? 'Driver license pending administrator review'
+                              : courier.license_status === 'approved' && courier.license_expires_on
+                                ? `Driver license expired ${new Date(`${courier.license_expires_on}T00:00:00`).toLocaleDateString()}`
+                                : 'Driver license verification required'
+                            : courier.is_active ? 'Verified and ready for assignments' : 'Verified but paused'
+                          : 'Account unavailable'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void toggleCourierActive(courier)}
+                      disabled={courier.account_role !== 'courier'
+                        || courier.account_status !== 'active'
+                        || (!courier.license_valid && !courier.is_active)}
+                      className="btn-secondary shrink-0 px-2 py-1 text-[10px]"
+                    >
+                      {courier.is_active ? 'Pause' : 'Reactivate'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       </div>
+      )}
       {editingSellerProfile && user && profile && boutique.seller_id === user.id && (
         <SellerProfileEditor
           userId={user.id}

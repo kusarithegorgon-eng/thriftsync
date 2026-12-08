@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly VITE_EMAILJS_PUBLIC_KEY?: string;
   readonly VITE_PAYMONGO_PUBLIC_KEY?: string;
   readonly VITE_GCASH_SIMULATION_ENABLED?: string;
+  readonly VITE_ENABLE_DEMO_BYPASS?: string;
 }
 
 interface ImportMeta {

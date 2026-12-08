@@ -242,6 +242,30 @@ seller-managed couriers migration runs.
 
 To test seller-managed delivery in a development project:
 
+Apply the
+[`courier license demo bypass migration`](./supabase/migrations/20261208193000_courier_license_demo_bypass.sql)
+and deploy `simulate-courier-license` to a dedicated development/demo Supabase
+project. The button appears automatically under Vite development mode, or can
+be enabled in a demo frontend build with `VITE_ENABLE_DEMO_BYPASS=true`. The
+Edge Function additionally requires the server-side secret
+`DEMO_BYPASS_ENABLED=true`; set it only on an isolated development/demo
+project, never on a production marketplace. The server checks the signed-in
+account is an active courier and records an explicitly simulated approval with
+a one-year expiry and audit note. No document is uploaded or verified.
+
+```sh
+npx supabase functions deploy simulate-courier-license --no-verify-jwt --remote=YOUR_DEMO_PROJECT_REF
+npx supabase secrets set DEMO_BYPASS_ENABLED=true --remote=YOUR_DEMO_PROJECT_REF
+```
+
+Replace `YOUR_DEMO_PROJECT_REF` with the **Reference ID** of the isolated
+development/demo project shown by `npx supabase projects list`; do not type
+angle brackets. This CLI version uses `--remote` for a project ref or branch.
+
+Gateway JWT verification is disabled for this function so browser CORS
+preflights can reach it; the function itself validates the bearer token and
+requires an active courier account before calling its service-role-only RPC.
+
 1. Sign in to an account that owns a boutique and open **Seller Dashboard →
    Transaction History**. Registration no longer asks users to choose buyer
    or seller; create a boutique from **Start Selling** if the account does not
@@ -428,14 +452,39 @@ eligible bid (including the reserve-price check; ties go to the earliest bid)
 becomes a payment-pending order. The winner must pay through PayMongo within
 24 hours. Dutch-auction claims use the same payment deadline. Unpaid orders
 expire automatically and the listing returns to draft so the seller can relist
-it. Bids are binding: bidders cannot withdraw them, and an English auction can
+it. Pending barter offers expire after 72 hours by default. These intervals are
+configurable in `public.marketplace_automation_settings`. Bids are binding:
+bidders cannot withdraw them, and an English auction can
 only be cancelled before its first bid; a Dutch auction can be cancelled before
 it is claimed. Auctions ending without an eligible winner return to draft.
-Settled auctions must be relisted as new listings. The settlement and unpaid-order
-expiry jobs run every minute using Supabase's `pg_cron` extension. Deploy the
+Settled auctions must be relisted as new listings. The settlement and marketplace
+expiration jobs run every minute using Supabase's `pg_cron` extension. Deploy the
 updated `paymongo-checkout` Edge Function and schedule the PayMongo cleanup job
 described above so expired payment sessions are checked before unpaid auction
 orders are released.
+
+Apply
+[`vision and marketplace expiration migration`](./supabase/migrations/20261208190000_vision_product_attributes_and_marketplace_expiration.sql)
+and deploy the updated `identify-product-vision` Edge Function:
+
+```sh
+npx supabase functions deploy identify-product-vision --project-ref <project-ref>
+```
+
+Product photo suggestions now include the standardized Era and Material
+when the detected labels/entities provide enough evidence; sellers can
+change either value before saving. The migration schedules a single
+per-minute `pg_cron` job for stale barter offers and unpaid auction orders.
+Adjust the defaults (72 hours for barter offers and 24 hours for unpaid
+orders) in `public.marketplace_automation_settings`; updates also
+recalculate existing pending deadlines. For example:
+
+```sql
+UPDATE public.marketplace_automation_settings
+SET barter_offer_expiry_hours = 72,
+    unpaid_order_expiry_hours = 24
+WHERE id IS TRUE;
+```
 
 The account recovery migration adds password reset links and three
 administrator-managed states: active, restricted, and suspended. Restricted
