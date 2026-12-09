@@ -9,6 +9,8 @@ import { ListingCard } from '@/components/ListingCard';
 import { AuctionBidPanel } from '@/components/AuctionBidPanel';
 import { ReportSubmissionModal } from '@/components/ReportSubmissionModal';
 
+const FRAUD_REPORT_ORDER_STATUSES: Order['status'][] = ['escrow_held', 'in_escrow', 'shipped', 'delivered'];
+
 export function ListingDetailPage({ listingId, returnTo }: { listingId: string; returnTo?: 'trades' }) {
   const { navigate } = useRouter();
   const { user } = useAuth();
@@ -26,6 +28,8 @@ export function ListingDetailPage({ listingId, returnTo }: { listingId: string; 
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportCategory, setReportCategory] = useState<ReportCategory>('stolen_goods');
   const [userOrderForListing, setUserOrderForListing] = useState<Order | null>(null);
+  const [userOrderLoading, setUserOrderLoading] = useState(false);
+  const [userOrderError, setUserOrderError] = useState<string | null>(null);
   const [dutchPrice, setDutchPrice] = useState<number | null>(null);
   const [nextDropIn, setNextDropIn] = useState('');
   const [claiming, setClaiming] = useState(false);
@@ -198,24 +202,39 @@ export function ListingDetailPage({ listingId, returnTo }: { listingId: string; 
     const currentUserId = user?.id;
     if (!currentUserId || !listingId) {
       setUserOrderForListing(null);
+      setUserOrderError(null);
+      setUserOrderLoading(false);
       return;
     }
 
+    let cancelled = false;
     async function loadUserOrder() {
-      const { data } = await supabase
+      setUserOrderLoading(true);
+      setUserOrderForListing(null);
+      setUserOrderError(null);
+      const { data, error } = await supabase
         .from('orders')
         .select('*')
         .eq('buyer_id', currentUserId)
         .eq('listing_id', listingId)
+        .in('status', FRAUD_REPORT_ORDER_STATUSES)
         .order('created_at', { ascending: false })
-        .limit(1);
+        .limit(1)
+        .maybeSingle();
 
-      const latestOrder = (data as Order[] | null)?.[0] ?? null;
-      setUserOrderForListing(latestOrder);
+      if (cancelled) return;
+      if (error) {
+        setUserOrderForListing(null);
+        setUserOrderError(`Could not verify your order for this listing: ${error.message}`);
+      } else {
+        setUserOrderForListing(data as Order | null);
+      }
+      setUserOrderLoading(false);
     }
 
-    loadUserOrder();
-  }, [listingId, user]);
+    void loadUserOrder();
+    return () => { cancelled = true; };
+  }, [listingId, user?.id]);
 
   // Dutch auction live price decay
   useEffect(() => {
@@ -299,7 +318,7 @@ export function ListingDetailPage({ listingId, returnTo }: { listingId: string; 
 
   const displayPrice: number = isDutch && dutchPrice !== null ? dutchPrice : (isDutch ? Number(listing.current_dutch_price ?? listing.auction_start_price ?? listing.price) : Number(listing.price));
   const fraudReportEligible = Boolean(
-    userOrderForListing && ['escrow_held', 'in_escrow', 'shipped', 'delivered'].includes(userOrderForListing.status),
+    userOrderForListing && FRAUD_REPORT_ORDER_STATUSES.includes(userOrderForListing.status),
   );
 
   async function handleClaimDutch() {
@@ -514,6 +533,16 @@ export function ListingDetailPage({ listingId, returnTo }: { listingId: string; 
                 <BadgeCheck className="w-3 h-3" /> Certificate of Authenticity
               </span>
             )}
+            {listing.provenance_url && (
+              <a
+                href={listing.provenance_url}
+                target="_blank"
+                rel="noreferrer"
+                className="badge bg-sage-50 text-sage-700 border border-sage-200 hover:bg-sage-100"
+              >
+                <Shield className="w-3 h-3" /> Provenance Attached
+              </a>
+            )}
             {listing.condition_grade && (
               <span className="badge bg-ink-50 text-ink-700 border border-ink-200">
                 {listing.condition_grade} Condition
@@ -712,12 +741,31 @@ export function ListingDetailPage({ listingId, returnTo }: { listingId: string; 
                 setReportCategory('product_fraud');
                 setShowReportModal(true);
               }}
-              disabled={!fraudReportEligible}
+              disabled={!fraudReportEligible || userOrderLoading || Boolean(userOrderError)}
+              aria-describedby={!fraudReportEligible ? 'fraud-report-eligibility' : undefined}
               className="btn-terracotta text-xs px-3 py-2 disabled:opacity-40"
             >
-              {fraudReportEligible ? 'Report Product Fraud' : 'Fraud Report Disabled'}
+              Report Product Fraud
             </button>
           </div>
+          {!fraudReportEligible && (
+            <p
+              id="fraud-report-eligibility"
+              role={userOrderError ? 'alert' : undefined}
+              className={cn(
+                'mb-5 text-xs',
+                userOrderError ? 'text-terracotta-700' : 'text-ink-500',
+              )}
+            >
+              {userOrderLoading
+                ? 'Checking your order eligibility…'
+                : userOrderError
+                  ? userOrderError
+                  : user
+                    ? 'Product fraud reports are available to buyers with an order for this item that is in escrow, shipped, or delivered.'
+                    : 'Sign in and purchase this item to report product fraud.'}
+            </p>
+          )}
 
           {/* Specs */}
           <div className="card p-4 mb-5">

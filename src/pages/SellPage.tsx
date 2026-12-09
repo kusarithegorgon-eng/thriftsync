@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Upload, X, Camera, AlertTriangle, Check, Loader2, MapPin } from 'lucide-react';
+import { Upload, X, Camera, AlertTriangle, Check, Loader2, MapPin, Shield, FileText } from 'lucide-react';
 import { supabase, type Boutique, type ImageMetadata, type ImageAngle, type Listing } from '@/lib/supabase';
 import { resizeImage, CEBU_BARANGAYS, isWithinCebu, cn } from '@/lib/utils';
 import { useRouter } from '@/lib/router';
@@ -84,7 +84,7 @@ const ANGLE_OPTIONS: { value: ImageAngle; label: string; required: boolean }[] =
   { value: 'left', label: 'Left Side', required: false },
   { value: 'right', label: 'Right Side', required: false },
   { value: 'detail', label: 'Detail Shot', required: false },
-  { value: 'flaw', label: 'Flaw / Damage', required: true },
+  { value: 'flaw', label: 'Flaw / Damage', required: false },
   { value: 'tag', label: 'Brand Tag', required: false },
 ];
 
@@ -108,8 +108,66 @@ const MATERIAL_OPTIONS = [
   'Polyester / Nylon',
   'Canvas',
   'Metal / Alloy',
+  'Rayon / Viscose',
+  'Cashmere',
+  'Suede',
+  'Rubber',
+  'Mesh',
+  'Acetate',
+  'Gold',
+  'Sterling Silver',
+  'Silver-Plated',
+  'Stainless Steel',
+  'Brass',
+  'Pearl',
+  'Gemstone',
+  'Solid Wood',
+  'Engineered Wood',
+  'Rattan / Wicker',
+  'Upholstery Fabric',
+  'Ceramic',
+  'Porcelain',
+  'Stone',
+  'Plastic',
+  'Aluminum',
   'Others',
 ];
+
+const CATEGORY_MATERIAL_OPTIONS: Record<string, string[]> = {
+  Apparel: [
+    '100% Cotton', 'Denim', 'Genuine Leather', 'Faux Leather', 'Wool / Knit',
+    'Silk / Satin', 'Linen', 'Polyester / Nylon', 'Rayon / Viscose', 'Cashmere',
+  ],
+  Footwear: [
+    'Genuine Leather', 'Faux Leather', 'Suede', 'Canvas', 'Rubber', 'Mesh',
+    'Polyester / Nylon', 'Denim',
+  ],
+  Accessories: [
+    'Genuine Leather', 'Faux Leather', 'Canvas', '100% Cotton', 'Denim',
+    'Polyester / Nylon', 'Metal / Alloy', 'Acetate', 'Silk / Satin',
+  ],
+  Jewelry: [
+    'Gold', 'Sterling Silver', 'Silver-Plated', 'Stainless Steel', 'Metal / Alloy',
+    'Brass', 'Pearl', 'Gemstone',
+  ],
+  Furniture: [
+    'Solid Wood', 'Engineered Wood', 'Rattan / Wicker', 'Metal / Alloy',
+    'Upholstery Fabric', 'Genuine Leather', 'Faux Leather', 'Glass',
+  ],
+  'Home Decor': [
+    'Ceramic', 'Porcelain', 'Glass', 'Solid Wood', 'Metal / Alloy',
+    'Rattan / Wicker', 'Stone', 'Cotton', 'Linen',
+  ],
+  Electronics: [
+    'Plastic', 'Aluminum', 'Stainless Steel', 'Glass', 'Metal / Alloy',
+  ],
+};
+
+function getMaterialOptions(category: string): string[] {
+  return category
+    ? [...(CATEGORY_MATERIAL_OPTIONS[category] || []), 'Others']
+    : MATERIAL_OPTIONS;
+}
 
 const DEFECT_OPTIONS = [
   'None (Mint / No Visible Defects)',
@@ -166,6 +224,10 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const [decrementInterval, setDecrementInterval] = useState('60');
 
   const [images, setImages] = useState<UploadedImage[]>([]);
+  const [provenanceUrl, setProvenanceUrl] = useState('');
+  const [provenanceName, setProvenanceName] = useState('');
+  const [provenanceUploading, setProvenanceUploading] = useState(false);
+  const [provenanceError, setProvenanceError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -237,6 +299,9 @@ export function SellPage({ listingId }: { listingId?: string }) {
       setLoadedListingId(null);
       setOriginalImageUrls([]);
       setCanEditImageMetadata(false);
+      setProvenanceUrl('');
+      setProvenanceName('');
+      setProvenanceError(null);
       frontPhotoFileRef.current = null;
       frontPhotoStoragePathRef.current = null;
       visionRequestIdRef.current += 1;
@@ -291,6 +356,9 @@ export function SellPage({ listingId }: { listingId?: string }) {
         setListingTitle(listing.title);
         setListingDesc(listing.description || '');
         setListingPrice(String(listing.price));
+        setProvenanceUrl(listing.provenance_url || '');
+        setProvenanceName(listing.provenance_url ? 'Existing provenance / authenticity proof' : '');
+        setProvenanceError(null);
         setListingEra(ERA_OPTIONS.includes(listing.era || '') ? listing.era || '' : '');
         setEraVisionSuggested(false);
         setListingCategory(listing.category || '');
@@ -309,7 +377,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
         const existingMaterial = listing.material || '';
         const materialOption = !existingMaterial
           ? ''
-          : MATERIAL_OPTIONS.includes(existingMaterial)
+          : getMaterialOptions(listing.category || '').includes(existingMaterial)
             ? existingMaterial
             : 'Others';
         setListingMaterial(materialOption);
@@ -622,6 +690,45 @@ export function SellPage({ listingId }: { listingId?: string }) {
     }
   }
 
+  async function handleProvenanceUpload(files: FileList) {
+    const file = files[0];
+    if (!file) return;
+
+    setProvenanceError(null);
+    if (file.size > 10 * 1024 * 1024) {
+      setProvenanceError('Provenance proof must be under 10MB.');
+      return;
+    }
+    if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setProvenanceError('Choose a PDF, JPG, PNG, or WebP proof.');
+      return;
+    }
+    if (!user) {
+      setProvenanceError('Sign in to upload provenance proof.');
+      return;
+    }
+
+    setProvenanceUploading(true);
+    try {
+      const extension = file.name.split('.').pop()?.toLowerCase() || 'pdf';
+      const safeExtension = ['pdf', 'jpg', 'jpeg', 'png', 'webp'].includes(extension) ? extension : 'pdf';
+      const filePath = `${user.id}/provenance/${crypto.randomUUID()}.${safeExtension}`;
+      const { error: storageError } = await supabase.storage
+        .from('listing-images')
+        .upload(filePath, file, { contentType: file.type, upsert: false });
+      if (storageError) throw storageError;
+      const { data: { publicUrl } } = supabase.storage
+        .from('listing-images')
+        .getPublicUrl(filePath);
+      setProvenanceUrl(publicUrl);
+      setProvenanceName(file.name);
+    } catch (err) {
+      setProvenanceError(err instanceof Error ? err.message : 'Failed to upload provenance proof.');
+    } finally {
+      setProvenanceUploading(false);
+    }
+  }
+
   function removeImage(angle: ImageAngle) {
     setImages((prev) => prev.filter((img) => img.angle !== angle));
     if (angle === 'front') {
@@ -645,6 +752,8 @@ export function SellPage({ listingId }: { listingId?: string }) {
   const requiredAngles = ANGLE_OPTIONS.filter((a) => a.required);
   const hasAllRequired = requiredAngles.every((req) => images.some((img) => img.angle === req.value));
   const isEditingListing = Boolean(listingId && editingListing);
+  const provenanceRecommended = Number(listingPrice) >= 5000;
+  const materialOptions = getMaterialOptions(listingCategory);
 
   async function handleCreateBoutique(e: React.FormEvent) {
     e.preventDefault();
@@ -711,7 +820,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
       return;
     }
     if (!isEditingListing && !hasAllRequired) {
-      setError('Please upload all required photos: Front, Back, and Flaw/Damage.');
+      setError('Please upload the required Front and Back photos.');
       setSubmitting(false);
       return;
     }
@@ -842,6 +951,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
       condition_grade: listingCondition || null,
       defect_disclosure: defectValue,
       seller_photo_attested_at: new Date().toISOString(),
+      provenance_url: provenanceUrl || null,
       material: materialValue,
       images: imageUrls,
       image_metadata: imageMeta,
@@ -1217,7 +1327,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
                   <Camera className="w-3.5 h-3.5" /> Product Photos *
                 </label>
                 <span className={cn('text-xs', hasAllRequired ? 'text-sage-600' : 'text-ink-400')}>
-                  {hasAllRequired ? 'All required angles covered' : 'Front, Back & Flaw photos required'}
+                  {hasAllRequired ? 'Required Front and Back photos covered' : 'Front and Back photos required'}
                 </span>
               </div>
 
@@ -1290,10 +1400,76 @@ export function SellPage({ listingId }: { listingId?: string }) {
                 </p>
               )}
               <p className="text-[10px] text-ink-400">
-                Images are auto-resized to max 1200x1600px and uploaded to your store. Required: Front, Back, Flaw/Damage. Flaw photos document condition for vintage grading.
+                Images are auto-resized to max 1200x1600px and uploaded to your store. Front and Back photos are required. Add a Flaw/Damage photo only if there is damage to show.
               </p>
             </div>
             )}
+            <div className={cn(
+              'rounded-xl border p-4',
+              provenanceRecommended ? 'border-sage-300 bg-sage-50' : 'border-ink-200 bg-white',
+            )}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-ink-700">
+                    <Shield className="h-3.5 w-3.5" />
+                    Provenance / Authenticity Proof
+                    <span className="font-normal text-ink-400">(Optional)</span>
+                  </label>
+                  <p className="mt-1 text-[10px] text-ink-500">
+                    Add receipts, certificates, appraisals, or ownership records. This does not replace the item photo requirements.
+                  </p>
+                </div>
+                {provenanceRecommended && (
+                  <span className="shrink-0 rounded-full border border-sage-300 bg-white px-2 py-1 text-[10px] font-semibold text-sage-700">
+                    Recommended for ₱5,000+
+                  </span>
+                )}
+              </div>
+
+              {provenanceUrl ? (
+                <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-sage-200 bg-white p-3">
+                  <a
+                    href={provenanceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex min-w-0 items-center gap-2 text-xs font-medium text-ink-700 hover:text-sage-700"
+                  >
+                    <FileText className="h-4 w-4 shrink-0 text-sage-600" />
+                    <span className="truncate">{provenanceName || 'View provenance proof'}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProvenanceUrl('');
+                      setProvenanceName('');
+                    }}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-400 hover:bg-ink-100 hover:text-ink-700"
+                    aria-label="Remove provenance proof"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <FileDropzone
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  onFilesSelected={(selectedFiles) => void handleProvenanceUpload(selectedFiles)}
+                  disabled={provenanceUploading}
+                  className="mt-3 flex min-h-20 cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-ink-200 bg-white px-3 text-center text-xs text-ink-500"
+                  draggingClassName="rounded-lg border-sage-400 bg-sage-50"
+                >
+                  {provenanceUploading ? (
+                    <><Loader2 className="h-4 w-4 animate-spin" /> Uploading proof…</>
+                  ) : (
+                    <><Upload className="h-4 w-4" /> Drop or browse for PDF or image</>
+                  )}
+                </FileDropzone>
+              )}
+              {provenanceError && (
+                <p className="mt-2 flex items-center gap-1 text-xs text-terracotta-600">
+                  <AlertTriangle className="h-3 w-3" /> {provenanceError}
+                </p>
+              )}
+            </div>
             <label className="flex items-start gap-2 rounded-lg border border-ink-100 bg-ink-50 p-3 text-xs text-ink-700">
               <input
                 type="checkbox"
@@ -1410,7 +1586,21 @@ export function SellPage({ listingId }: { listingId?: string }) {
               </div>
               <div>
                 <label className="text-xs font-medium text-ink-700 mb-1.5 block">Category *</label>
-                <select value={listingCategory} onChange={(e) => setListingCategory(e.target.value)} className="input-field" required>
+                <select
+                  value={listingCategory}
+                  onChange={(event) => {
+                    const category = event.target.value;
+                    setListingCategory(category);
+                    if (listingMaterial && listingMaterial !== 'Others'
+                      && !getMaterialOptions(category).includes(listingMaterial)) {
+                      setListingMaterial('');
+                      setCustomMaterial('');
+                      setMaterialVisionSuggested(false);
+                    }
+                  }}
+                  className="input-field"
+                  required
+                >
                   <option value="">Select category...</option>
                   {['Apparel', 'Footwear', 'Accessories', 'Jewelry', 'Furniture', 'Home Decor', 'Electronics'].map((cat) => <option key={cat} value={cat}>{cat}</option>)}
                 </select>
@@ -1438,8 +1628,13 @@ export function SellPage({ listingId }: { listingId?: string }) {
                   required
                 >
                   <option value="">Select material...</option>
-                  {MATERIAL_OPTIONS.map((material) => <option key={material} value={material}>{material}</option>)}
+                  {materialOptions.map((material) => <option key={material} value={material}>{material}</option>)}
                 </select>
+                {listingCategory && (
+                  <p className="mt-1 text-[10px] text-ink-400">
+                    Common materials for {listingCategory}; choose Others if it is not listed.
+                  </p>
+                )}
                 {materialVisionSuggested && (
                   <p className="mt-1 text-[11px] text-ink-500">Suggested from the product photo; review or change it.</p>
                 )}
@@ -1498,6 +1693,7 @@ export function SellPage({ listingId }: { listingId?: string }) {
                 type="submit"
                 disabled={submitting
                   || uploading
+                  || provenanceUploading
                   || prohibitedError !== null
                   || blockedPhotoCleanupError !== null
                   || blockedPhotoCleanupLoading

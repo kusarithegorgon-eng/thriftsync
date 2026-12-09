@@ -42,6 +42,7 @@ export type Listing = {
   condition_grade: 'Mint' | 'Excellent' | 'Good' | 'Fair' | 'Distressed' | null;
   defect_disclosure: string | null;
   seller_photo_attested_at: string | null;
+  provenance_url: string | null;
   material: string | null; images: string[]; image_metadata: ImageMetadata[] | null;
   listing_type: 'fixed' | 'auction'; auction_mode: AuctionMode; auction_end_at: string | null;
   auction_start_at: string | null; auction_duration_days: number | null;

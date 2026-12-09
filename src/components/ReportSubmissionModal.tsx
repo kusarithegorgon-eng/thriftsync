@@ -70,7 +70,7 @@ export function ReportSubmissionModal({
     if (isFraudReport && !canSubmitProductFraud) {
       setResult({
         success: false,
-        message: 'Product fraud reports are restricted to verified buyers with a completed order that was delivered or is still in escrow.',
+        message: 'Product fraud reports require an order for this item that is still in escrow, shipped, or delivered.',
       });
       return;
     }
@@ -198,7 +198,7 @@ export function ReportSubmissionModal({
 
           {isFraudReport && !canSubmitProductFraud && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              Product fraud reports require an order tied to your buyer account that is still in escrow, shipped, or delivered.
+              Product fraud reports require an order for this item that is still in escrow, shipped, or delivered.
             </div>
           )}
 
