@@ -90,7 +90,7 @@ export type Order = {
   id: string; buyer_id: string; listing_id: string; boutique_id: string; amount: number;
   status: 'pending_payment' | 'payment_expired' | 'escrow_held' | 'shipped' | 'delivered' | 'completed' | 'disputed' | 'refunded' | 'in_escrow' | 'cancelled';
   shipping_address: string | null; tracking_number: string | null; delivery_method: 'courier' | 'pickup' | 'locker';
-  locker_location_id: string | null; payment_method: 'paymongo' | 'voucher' | 'gcash_demo' | 'cash_on_delivery' | 'unknown';
+  locker_location_id: string | null; payment_method: 'stripe' | 'paymongo' | 'voucher' | 'gcash_demo' | 'cash_on_delivery' | 'unknown';
   payment_is_simulated: boolean; payment_due_at: string | null; payment_reference: string | null;
   paid_at: string | null; completed_at: string | null; pickup_cash_collected_at: string | null;
   inventory_returned_at: string | null; inventory_returned_by: string | null; created_at: string;

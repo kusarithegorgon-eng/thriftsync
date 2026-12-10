@@ -476,27 +476,40 @@ Check for these groups and only block when the prohibited item or its identifyin
 - Explicit / Violent Content: adult or violence rated LIKELY/VERY_LIKELY, or racy rated VERY_LIKELY.
 Do not infer that an item is counterfeit, stolen, recalled, or unlawfully sourced from appearance alone; those claims require human review. Set prohibitedCategory and prohibitedReason to null when isProhibited is false. Provide a short reason when true.
 Do not flag ordinary vintage clothing or accessories such as camouflage, cargo pants, jackets, watches, or belts based only on style or context. Only classify those photos as prohibited when a prohibited item itself is clearly visible; do not treat printed graphics, costume apparel, generic military styling, or a color/pattern name as a prohibited item. When prohibited, set suggestedTitle, suggestedDescription, detectedBrand, suggestedEra, and suggestedMaterial to null and alternativeTitles to an empty array. Otherwise suggest a concise, clean listing title based on the visible item and any confidently recognized brand. Do not invent a brand or exact model; use null for detectedBrand if uncertain. Include up to four plausible alternative product titles. Write a concise two-sentence draft description: sentence one describes visible style and attributes, sentence two asks the seller to add measurements, material, and condition notes. Suggest suggestedEra only when a specific era is visually supported, and choose only from ${ERA_SUGGESTION_OPTIONS.join("; ")}. Suggest suggestedMaterial only when the material is visually identifiable, and choose only from ${MATERIAL_SUGGESTION_OPTIONS.join("; ")}. Otherwise use null. If the photo does not show a recognizable product, use null for the title, description, era, and material and an empty alternatives array.`;
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "qwen/qwen3.8-27b",
-      temperature: 0,
-      response_format: { type: "json_object" },
-      messages: [{
-        role: "user",
-        content: [
-          { type: "text", text: prompt },
-          { type: "image_url", image_url: { url: `data:image/jpeg;base64,${imageBase64}` } },
-        ],
-      }],
-    }),
-    signal: AbortSignal.timeout(45000),
-  });
-  if (!response.ok) throw new Error(`Groq Vision returned HTTP ${response.status}.`);
+  const modelCandidates = [
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "qwen/qwen3.8-27b",
+  ];
+  let response: Response | null = null;
+  let lastStatus = 0;
+  for (const model of modelCandidates) {
+    const candidate = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages: [{
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: `data:image/jpeg;base64,${imageBase64}` } },
+          ],
+        }],
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+    if (candidate.ok) {
+      response = candidate;
+      break;
+    }
+    lastStatus = candidate.status;
+  }
+  if (!response) throw new Error(`Groq Vision returned HTTP ${lastStatus}.`);
 
   const payload: unknown = await response.json();
   if (!isRecord(payload) || !Array.isArray(payload.choices)) {

@@ -49,24 +49,22 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    [`complete content moderation workflow`](./supabase/migrations/20261123100000_complete_content_moderation_workflow.sql),
    [`verified courier driver licenses`](./supabase/migrations/20261123110000_require_verified_courier_license.sql),
    [`automated Smile ID verification`](./supabase/migrations/20261123120000_smile_id_automated_verification.sql),
+   [`Stripe checkout and payment metadata`](./supabase/migrations/20261209130000_add_stripe_checkout.sql),
    and any subsequent migrations in timestamp order in the Supabase SQL Editor.
 2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL` and
    `VITE_SUPABASE_ANON_KEY` from your Supabase project's API settings. The
    publishable/anon key is intended for frontend use; never put a service-role
-   key in the Vite environment. Set `VITE_PAYMONGO_PUBLIC_KEY` for the client
-   and `PAYMONGO_SECRET_KEY` only on the server (never with a `VITE_` prefix).
-   This project uses Vite, so the public PayMongo key is `VITE_PAYMONGO_PUBLIC_KEY`,
-   not `NEXT_PUBLIC_PAYMONGO_PUBLIC_KEY`. Also set the three `VITE_EMAILJS_*`
+   key in the Vite environment. Stripe credentials are server-side Supabase
+   Function secrets only; never put them in a `VITE_` variable. Also set the three `VITE_EMAILJS_*`
    values for the Contact Us form using a separate
    `VITE_EMAILJS_CONTACT_TEMPLATE_ID`. Configure that EmailJS template with
    `name`, `email`, `title`, and `message` variables, and set the recipient to
    your support inbox rather than a value supplied by the form. Seller order
    emails require a separate transaction template configured with a dynamic
    `{{to_email}}` recipient and the buyer/order variables described below.
-   For a hosted frontend, configure `VITE_PAYMONGO_PUBLIC_KEY` in the hosting
-   provider's build environment too, then rebuild/redeploy the frontend.
-   Do not add it as a Supabase Edge Function secret; the secret key belongs
-   there instead.
+   For a hosted frontend, configure the Supabase URL and publishable/anon key
+   in the hosting provider's build environment, then rebuild/redeploy the
+   frontend.
    The signed-in account menu includes **Switch account**. Sign in once with
    each account on the same browser to add it to the account list; its session
    is remembered locally in browser storage so you can switch without
@@ -99,29 +97,55 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    the same project as `VITE_SUPABASE_URL` for server-calculated Cebu arrival
    estimates and boutique-hours alerts, for example
    `npx supabase functions deploy thrift-crawl --project-ref <project-ref>`.
-   Deploy `supabase/functions/paymongo-checkout` the same way, apply
-   [`paymongo_checkouts`](./supabase/migrations/20261031000000_add_paymongo_checkouts.sql),
-   and set the PayMongo secret with
-   `npx supabase secrets set PAYMONGO_SECRET_KEY=sk_test_...` so the secret never
-   ships in the Vite bundle. Checkout then redirects buyers to PayMongo Hosted
-   Checkout and only creates the marketplace order after PayMongo reports the
-   session as paid. Checkout offers **GCash online** or **Pay on receipt** for
-   courier delivery and boutique pickup. Pay-on-receipt orders require the buyer
-   to pay the seller or courier at handoff. For courier orders, the courier
-   confirms cash collection in the app, but the app does not hold, transfer, or
-   remit that cash or calculate a seller payout. To test the
-   simulated, non-payment GCash flow, set `VITE_GCASH_SIMULATION_ENABLED=true`
-   locally with a `pk_test_` public key and set
-   `GCASH_SIMULATION_ENABLED=true` and a test-only `sk_test_` secret only in a
-   development Supabase project. After changing Edge Function code or these
-   secrets, redeploy the function with
-   `npx supabase functions deploy paymongo-checkout`. Confirm the project
-   linked for deployment is the same development project configured by
-   `VITE_SUPABASE_URL`; do not enable simulated checkout on production. The
-   demo is preselected at checkout when those local settings are active, never
-   asks for GCash credentials or collects money, and marks resulting orders as
-   simulated. The Edge Function also requires a server-side `sk_test_` key.
-   Do not enable it in production.
+   Deploy `stripe-checkout` and `stripe-webhook` to the same Supabase project
+   as `VITE_SUPABASE_URL`, and apply
+   [`Stripe checkout and payment metadata`](./supabase/migrations/20261209130000_add_stripe_checkout.sql):
+
+   ```sh
+   npx supabase functions deploy stripe-checkout --project-ref <project-ref>
+   npx supabase functions deploy stripe-webhook --no-verify-jwt --project-ref <project-ref>
+   npx supabase secrets set STRIPE_SECRET_KEY=sk_test_... APP_URL=https://your-frontend.example --project-ref <project-ref>
+   ```
+
+   In Stripe Dashboard, create a webhook endpoint at
+   `https://<project-ref>.supabase.co/functions/v1/stripe-webhook` and subscribe
+   to `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `checkout.session.async_payment_failed`, and `checkout.session.expired`.
+   Then save that endpoint's signing secret:
+
+   ```sh
+   npx supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_... --project-ref <project-ref>
+   ```
+
+   Set
+   `APP_URL` to the exact frontend origin (for local development, such as
+   `http://localhost:5173`). Both Stripe return URLs are restricted to this
+   origin. Use Stripe test keys and a test webhook endpoint while testing, then
+   configure live keys and the live webhook separately.
+
+   Online payments go to ThriftSync's Stripe account. Seller payouts are
+   handled manually outside the app; Stripe Connect and automated payouts are
+   not implemented. Checkout Sessions disable Stripe Managed Payments because
+   this integration does not configure its required product tax codes. Stripe
+   Checkout displays the payment methods enabled and eligible for the Stripe
+   account and buyer's location. Checkout also offers
+   **Pay on receipt** for courier delivery and boutique pickup. Pay-on-receipt
+   orders require the buyer to pay the seller or courier at handoff. For courier
+   orders, the courier confirms cash collection in the app, but the app does not
+   hold, transfer, or remit that cash or calculate a seller payout.
+
+   Redeploy the updated `paymongo-checkout` function so its cleanup job ignores
+   Stripe sessions:
+
+   ```sh
+   npx supabase functions deploy paymongo-checkout --project-ref <project-ref>
+   ```
+
+   Keep the existing PayMongo secret configured while old PayMongo sessions
+   may still need verification; new online checkouts use Stripe. The function
+   also handles pay-on-receipt orders and seller email notifications.
+   For local development, use `APP_URL=http://localhost:5173` as a Supabase
+   Function secret. Do not put Stripe keys in the frontend `.env`.
 
    Deploy `supabase/functions/invite-courier` to the same Supabase project:
 
@@ -163,9 +187,9 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    before viewing. Manual document upload remains available if the provider is
    not configured.
 
-   PayMongo checkout reserves each listing for 20 minutes before opening the
-   hosted payment page. Deploy the updated `paymongo-checkout` function and
-   apply the inventory-reservation migration. To expire abandoned PayMongo
+   Stripe checkout reserves each listing for 20 minutes. Stripe Checkout
+   sessions have a 30-minute provider minimum; a cleanup job expires abandoned
+   sessions at the local reservation deadline. To expire abandoned Stripe
    sessions and release their listings automatically, enable `pg_net` and
    schedule the function once per minute in the Supabase SQL Editor. Store the
    project's service-role key in Vault (never in source code):
@@ -174,20 +198,20 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    CREATE EXTENSION IF NOT EXISTS pg_net;
    SELECT vault.create_secret(
      '<project-service-role-key>',
-     'paymongo_checkout_cleanup_service_role_key'
+     'stripe_checkout_cleanup_service_role_key'
    );
    SELECT cron.schedule(
-     'paymongo-checkout-cleanup',
+     'stripe-checkout-cleanup',
      '* * * * *',
      $$
        SELECT net.http_post(
-         url := 'https://<project-ref>.supabase.co/functions/v1/paymongo-checkout',
+         url := 'https://<project-ref>.supabase.co/functions/v1/stripe-checkout',
          headers := jsonb_build_object(
            'Content-Type', 'application/json',
            'Authorization', 'Bearer ' || (
              SELECT decrypted_secret
              FROM vault.decrypted_secrets
-             WHERE name = 'paymongo_checkout_cleanup_service_role_key'
+             WHERE name = 'stripe_checkout_cleanup_service_role_key'
            )
          ),
          body := '{"action":"cleanup_expired"}'::jsonb
@@ -196,8 +220,8 @@ queries, storage, and Edge Functions. No local MariaDB server or API is needed.
    );
    ```
 
-   Replace the placeholders before running the SQL. If PayMongo reports an
-   in-progress payment, the function keeps the listing reserved and retries
+   Replace the placeholders before running the SQL. If Stripe reports a
+   payment still in progress, cleanup keeps the listing reserved and retries
    rather than releasing inventory while payment may still succeed.
 
    Seller order emails are sent by the `paymongo-checkout` Edge Function after
@@ -449,8 +473,8 @@ buyers place ascending bids, or Dutch auctions, where the price descends until
 a buyer claims the item.
 English auctions are settled automatically after their end time. The highest
 eligible bid (including the reserve-price check; ties go to the earliest bid)
-becomes a payment-pending order. The winner must pay through PayMongo within
-24 hours. Dutch-auction claims use the same payment deadline. Unpaid orders
+becomes a payment-pending order. The winner must pay through Stripe Checkout
+within 24 hours. Dutch-auction claims use the same payment deadline. Unpaid orders
 expire automatically and the listing returns to draft so the seller can relist
 it. Pending barter offers expire after 72 hours by default. These intervals are
 configurable in `public.marketplace_automation_settings`. Bids are binding:
@@ -459,9 +483,9 @@ only be cancelled before its first bid; a Dutch auction can be cancelled before
 it is claimed. Auctions ending without an eligible winner return to draft.
 Settled auctions must be relisted as new listings. The settlement and marketplace
 expiration jobs run every minute using Supabase's `pg_cron` extension. Deploy the
-updated `paymongo-checkout` Edge Function and schedule the PayMongo cleanup job
-described above so expired payment sessions are checked before unpaid auction
-orders are released.
+updated `stripe-checkout` and `stripe-webhook` Edge Functions and schedule the
+Stripe cleanup job described above so expired payment sessions are checked
+before unpaid auction orders are released.
 
 Apply the
 [`vision and marketplace expiration migration`](./supabase/migrations/20261208190000_vision_product_attributes_and_marketplace_expiration.sql),

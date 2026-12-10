@@ -10,6 +10,12 @@ verify_jwt = true
 [functions.paymongo-checkout]
 verify_jwt = true
 
+[functions.stripe-checkout]
+verify_jwt = true
+
+[functions.stripe-webhook]
+verify_jwt = false
+
 [functions.invite-courier]
 verify_jwt = false
 

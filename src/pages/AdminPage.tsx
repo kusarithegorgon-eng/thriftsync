@@ -113,7 +113,8 @@ const HISTORY_VALUE_LABELS: Record<string, string> = {
   refunded: 'Refunded',
   escrow_held: 'Payment held',
   cash_on_delivery: 'Cash on delivery',
-  paymongo: 'PayMongo',
+  stripe: 'Stripe',
+  paymongo: 'PayMongo (legacy)',
   barter: 'Barter',
 };
 

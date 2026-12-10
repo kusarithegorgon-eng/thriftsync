@@ -15,7 +15,13 @@ import {
   type DeliveryJobEvent,
 } from '@/lib/supabase';
 import { formatPrice, formatTimeAgo, cn } from '@/lib/utils';
-import { cancelPaymongoCheckout, confirmPaymongoCheckout, createAuctionPaymongoCheckout } from '@/lib/paymongo';
+import { cancelPaymongoCheckout, confirmPaymongoCheckout } from '@/lib/paymongo';
+import {
+  STRIPE_AUCTION_SESSION_KEY,
+  cancelStripeCheckout,
+  confirmStripeCheckout,
+  createAuctionStripeCheckout,
+} from '@/lib/stripe';
 
 type OrderWithDetails = Order & {
   listings: Pick<Listing, 'id' | 'title' | 'images' | 'listing_type'> | null;
@@ -175,13 +181,16 @@ export function OrdersPage() {
   useEffect(() => {
     if (!user || auctionPaymentReturnHandled.current) return;
     const query = new URLSearchParams(window.location.hash.split('?')[1] || '');
-    const paymentStatus = query.get('auction_payment');
+    const stripePaymentStatus = query.get('stripe_auction_payment');
+    const isStripePayment = stripePaymentStatus === 'success' || stripePaymentStatus === 'cancel';
+    const paymentStatus = isStripePayment ? stripePaymentStatus : query.get('auction_payment');
     if (paymentStatus !== 'success' && paymentStatus !== 'cancel') return;
 
     auctionPaymentReturnHandled.current = true;
     let session: { order_id: string; checkout_session_id: string } | null = null;
+    const sessionKey = isStripePayment ? STRIPE_AUCTION_SESSION_KEY : AUCTION_PAYMENT_SESSION_KEY;
     try {
-      const saved = sessionStorage.getItem(AUCTION_PAYMENT_SESSION_KEY);
+      const saved = sessionStorage.getItem(sessionKey);
       session = saved ? JSON.parse(saved) as { order_id: string; checkout_session_id: string } : null;
     } catch {
       session = null;
@@ -196,10 +205,12 @@ export function OrdersPage() {
       setAuctionPaymentErrors((current) => ({ ...current, [session!.order_id]: '' }));
       try {
         if (paymentStatus === 'cancel') {
-          const result = await cancelPaymongoCheckout(session.checkout_session_id);
+          const result = isStripePayment
+            ? await cancelStripeCheckout(session.checkout_session_id)
+            : await cancelPaymongoCheckout(session.checkout_session_id);
           if (result.order_already_created && result.order_ids?.includes(session.order_id)) {
             setOrders((current) => current.map((order) => order.id === session!.order_id
-              ? { ...order, status: 'escrow_held', payment_method: 'paymongo', payment_due_at: null, paid_at: new Date().toISOString() }
+              ? { ...order, status: 'escrow_held', payment_method: isStripePayment ? 'stripe' : 'paymongo', payment_due_at: null, paid_at: new Date().toISOString() }
               : order));
           } else {
             setAuctionPaymentErrors((current) => ({
@@ -207,14 +218,16 @@ export function OrdersPage() {
               [session!.order_id]: 'Payment was cancelled. You can try again before the deadline.',
             }));
           }
-          sessionStorage.removeItem(AUCTION_PAYMENT_SESSION_KEY);
+          sessionStorage.removeItem(sessionKey);
           return;
         }
 
-        const result = await confirmPaymongoCheckout(session.checkout_session_id);
-        sessionStorage.removeItem(AUCTION_PAYMENT_SESSION_KEY);
+        const result = isStripePayment
+          ? await confirmStripeCheckout(session.checkout_session_id)
+          : await confirmPaymongoCheckout(session.checkout_session_id);
+        sessionStorage.removeItem(sessionKey);
         setOrders((current) => current.map((order) => result.order_ids?.includes(order.id)
-          ? { ...order, status: 'escrow_held', payment_method: 'paymongo', payment_due_at: null, paid_at: new Date().toISOString() }
+          ? { ...order, status: 'escrow_held', payment_method: isStripePayment ? 'stripe' : 'paymongo', payment_due_at: null, paid_at: new Date().toISOString() }
           : order));
       } catch (error) {
         setAuctionPaymentErrors((current) => ({
@@ -229,13 +242,13 @@ export function OrdersPage() {
     setAuctionPaymentLoadingId(order.id);
     setAuctionPaymentErrors((current) => ({ ...current, [order.id]: '' }));
     try {
-      const returnUrl = `${window.location.origin}${window.location.pathname}#/orders`;
-      const checkout = await createAuctionPaymongoCheckout({
+      const returnUrl = `${window.location.origin}${window.location.pathname || '/'}`;
+      const checkout = await createAuctionStripeCheckout({
         order_id: order.id,
-        success_url: `${returnUrl}?auction_payment=success`,
-        cancel_url: `${returnUrl}?auction_payment=cancel`,
+        success_url: `${returnUrl}#/orders?stripe_auction_payment=success`,
+        cancel_url: `${returnUrl}#/orders?stripe_auction_payment=cancel`,
       });
-      sessionStorage.setItem(AUCTION_PAYMENT_SESSION_KEY, JSON.stringify({
+      sessionStorage.setItem(STRIPE_AUCTION_SESSION_KEY, JSON.stringify({
         order_id: order.id,
         checkout_session_id: checkout.checkout_session_id,
       }));
@@ -415,7 +428,7 @@ export function OrdersPage() {
                         disabled={auctionPaymentLoadingId === order.id}
                         className="btn-primary mt-2 text-xs"
                       >
-                        {auctionPaymentLoadingId === order.id ? 'Opening PayMongo…' : 'Pay with PayMongo'}
+                        {auctionPaymentLoadingId === order.id ? 'Opening Stripe…' : 'Pay with Stripe'}
                       </button>
                       {auctionPaymentErrors[order.id] && (
                         <p role="alert" className="mt-2 text-xs text-terracotta-700">{auctionPaymentErrors[order.id]}</p>

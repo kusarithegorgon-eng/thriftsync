@@ -135,7 +135,7 @@ Deno.serve(async (request: Request) => {
 
   const { error: linkError } = await adminClient
     .from("seller_couriers")
-    .insert({ seller_id: seller.id, courier_id: courierId });
+    .insert({ seller_id: account.id, courier_id: courierId });
   if (linkError) {
     console.error("Could not link invited courier to seller:", linkError.message);
     const { error: cleanupError } = await adminClient.auth.admin.deleteUser(courierId);

@@ -592,7 +592,7 @@ export function ListingDetailPage({ listingId, returnTo }: { listingId: string; 
                 />
 
                 <p className="mt-3 text-[10px] leading-relaxed text-ink-500">
-                  Winning bids are binding. The winner must pay through PayMongo within 24 hours; the seller can cancel only before the first bid.
+                  Winning bids are binding. The winner must pay through Stripe within 24 hours; the seller can cancel only before the first bid.
                 </p>
                 {listing.reserve_price && (
                   <p className="text-xs text-ink-500 mt-3">
@@ -659,7 +659,7 @@ export function ListingDetailPage({ listingId, returnTo }: { listingId: string; 
                       </p>
                     )}
                     <p className="text-[10px] text-ink-400 text-center">
-                      First to claim wins. Pay through PayMongo within 24 hours; otherwise the order expires and the seller may relist the item.
+                      First to claim wins. Pay through Stripe within 24 hours; otherwise the order expires and the seller may relist the item.
                     </p>
                   </div>
                 )}

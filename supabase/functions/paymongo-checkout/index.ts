@@ -150,6 +150,7 @@ Deno.serve(async (req: Request) => {
       const { data: expiredCheckouts, error: expiredError } = await adminClient
         .from("paymongo_checkouts")
         .select("id, checkout_session_id, status")
+        .eq("provider", "paymongo")
         .or(`status.eq.paid,and(status.eq.pending,expires_at.lte.${new Date().toISOString()})`)
         .order("expires_at", { ascending: true })
         .limit(100);
@@ -614,6 +615,8 @@ Deno.serve(async (req: Request) => {
                 ? "GCash demo only — no payment collected."
                 : sellerOrderList.some((order) => order.payment_method === "cash_on_delivery")
                   ? "Cash on receipt — collect payment directly from the buyer at handoff."
+                : sellerOrderList.every((order) => order.payment_method === "stripe")
+                  ? "Stripe payment confirmed; seller payout is handled manually by ThriftSync."
                 : sellerOrderList.every((order) => order.payment_method === "paymongo")
                   ? "PayMongo payment confirmed."
                   : "Review the payment method shown in your ThriftSync dashboard.",

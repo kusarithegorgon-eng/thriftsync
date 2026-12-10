@@ -200,10 +200,11 @@ function TermsOfUse() {
           Product listings are offers from individual sellers, not guarantees by ThriftSync.
           Ascending auctions use bids and descending auctions show a price that falls over time until
           claimed or the auction ends; auction rules and displayed timing apply to each listing.
-          Checkout payments are processed by PayMongo. Card and e-wallet details are entered on
-          PayMongo’s hosted page, not in ThriftSync forms. Seeing an “escrow” status in the interface
+          Online checkout payments are processed through Stripe’s hosted checkout page; payment
+          details are entered there, not in ThriftSync forms. ThriftSync collects online payments
+          and handles seller payouts outside the app. Seeing an “escrow” status in the interface
           means the order is recorded as unpaid-to-the-seller until you confirm delivery; it does not
-          mean ThriftSync is a licensed escrow agent or insurer. Test-mode PayMongo keys do not
+          mean ThriftSync is a licensed escrow agent or insurer. Stripe test-mode payments do not
           capture live funds. Confirm delivery, returns, and dispute arrangements with the seller
           after a successful payment.
         </p>

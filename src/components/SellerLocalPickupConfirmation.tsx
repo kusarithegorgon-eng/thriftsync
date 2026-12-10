@@ -11,7 +11,7 @@ export function SellerLocalPickupConfirmation({
   onConfirmed,
 }: {
   orderId: string;
-  paymentMethod: 'paymongo' | 'voucher' | 'gcash_demo' | 'cash_on_delivery' | 'unknown';
+  paymentMethod: 'stripe' | 'paymongo' | 'voucher' | 'gcash_demo' | 'cash_on_delivery' | 'unknown';
   amount: number;
   onConfirmed: () => void;
 }) {

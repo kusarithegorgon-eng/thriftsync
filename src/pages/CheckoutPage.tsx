@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Shield, Check, ArrowLeft, Leaf, Truck, Tag, X, AlertCircle, MapPin, Package, Navigation } from 'lucide-react';
+import { Shield, Check, ArrowLeft, Leaf, Truck, Tag, X, AlertCircle, MapPin, Package, Navigation, CreditCard } from 'lucide-react';
 import { useRouter } from '@/lib/router';
 import { useAuth } from '@/lib/auth';
 import { useCart } from '@/lib/cart';
@@ -11,15 +11,16 @@ import {
   cancelPaymongoCheckout,
   confirmPaymongoCheckout,
   createCashOnDeliveryOrders,
-  createPaymongoCheckout,
-  isPaymongoTestMode,
   notifySellerOfOrders,
-  simulateGcashCheckout,
 } from '@/lib/paymongo';
+import {
+  STRIPE_SESSION_KEY,
+  cancelStripeCheckout,
+  confirmStripeCheckout,
+  createStripeCheckout,
+} from '@/lib/stripe';
 
 type DeliveryMode = 'courier' | 'pickup';
-
-const gcashSimulationEnabled = import.meta.env.VITE_GCASH_SIMULATION_ENABLED === 'true' && isPaymongoTestMode;
 
 export function CheckoutPage() {
   const { navigate } = useRouter();
@@ -44,9 +45,7 @@ export function CheckoutPage() {
   const [geoError, setGeoError] = useState<string | null>(null);
   const [pickupBoutiques, setPickupBoutiques] = useState<Boutique[]>([]);
   const [selectedPickupBoutique, setSelectedPickupBoutique] = useState<string | null>(null);
-  const [paymentMode, setPaymentMode] = useState<'gcash' | 'gcash_demo' | 'cash_on_delivery'>(
-    gcashSimulationEnabled ? 'gcash_demo' : 'gcash',
-  );
+  const [paymentMode, setPaymentMode] = useState<'stripe' | 'cash_on_delivery'>('stripe');
   const [sellerEmailNotice, setSellerEmailNotice] = useState<string | null>(null);
   const paymongoReturnHandled = useRef(false);
 
@@ -74,6 +73,84 @@ export function CheckoutPage() {
   useEffect(() => {
     if (paymongoReturnHandled.current) return;
     const query = new URLSearchParams(window.location.hash.split('?')[1] || '');
+    const stripeStatus = query.get('stripe');
+    if (stripeStatus === 'cancel') {
+      paymongoReturnHandled.current = true;
+      const stored = sessionStorage.getItem(STRIPE_SESSION_KEY);
+      let sessionId = '';
+      try {
+        sessionId = stored ? JSON.parse(stored).checkout_session_id : '';
+      } catch {
+        sessionId = '';
+      }
+      void (async () => {
+        try {
+          if (!sessionId) {
+            setCheckoutError('Could not verify the cancelled Stripe session. Its reservation will be released automatically after the payment window.');
+          } else {
+            const result = await cancelStripeCheckout(sessionId);
+            sessionStorage.removeItem(STRIPE_SESSION_KEY);
+            if (result.order_already_created) {
+              clearCart();
+              if (result.order_ids?.length) {
+                const notification = await notifySellerOfOrders(result.order_ids);
+                setSellerEmailNotice(notification.message || (
+                  notification.status === 'sent'
+                    ? 'An email order notice was sent to the seller.'
+                    : 'The order is visible in the seller dashboard, but seller email is not configured.'
+                ));
+              }
+              setStep('complete');
+              return;
+            }
+            setCheckoutError('Stripe Checkout was cancelled. Your cart is unchanged.');
+          }
+        } catch (error) {
+          setCheckoutError(error instanceof Error
+            ? error.message
+            : 'Could not verify the Stripe cancellation. The item remains reserved while its payment status is checked.');
+        }
+        setStep((currentStep) => currentStep === 'complete' ? currentStep : 'review');
+      })();
+      return;
+    }
+    if (stripeStatus === 'success') {
+      paymongoReturnHandled.current = true;
+      const stored = sessionStorage.getItem(STRIPE_SESSION_KEY);
+      let sessionId = query.get('session_id') || '';
+      try {
+        sessionId ||= stored ? JSON.parse(stored).checkout_session_id : '';
+      } catch {
+        sessionId = '';
+      }
+      if (!sessionId) {
+        setCheckoutError('Payment returned, but the Stripe session is missing. Open My Orders if you were charged.');
+        return;
+      }
+      setProcessing(true);
+      setCheckoutError(null);
+      setSellerEmailNotice(null);
+      void confirmStripeCheckout(sessionId)
+        .then(async (result) => {
+          sessionStorage.removeItem(STRIPE_SESSION_KEY);
+          clearCart();
+          if (result.order_ids?.length) {
+            const notification = await notifySellerOfOrders(result.order_ids);
+            setSellerEmailNotice(notification.message || (
+              notification.status === 'sent'
+                ? 'An email order notice was sent to the seller.'
+                : 'The order is visible in the seller dashboard, but seller email is not configured.'
+            ));
+          }
+          setStep('complete');
+        })
+        .catch((error: unknown) => {
+          setCheckoutError(error instanceof Error ? error.message : 'Unable to confirm Stripe payment.');
+          setStep('review');
+        })
+        .finally(() => setProcessing(false));
+      return;
+    }
     const paymongoStatus = query.get('paymongo');
     if (paymongoStatus === 'cancel') {
       paymongoReturnHandled.current = true;
@@ -310,24 +387,6 @@ export function CheckoutPage() {
         return;
       }
 
-      if (paymentMode === 'gcash_demo') {
-        const result = await simulateGcashCheckout({
-          items: orderItems,
-          shipping_address: fullAddress,
-          voucher_code: appliedVoucher?.code || null,
-          delivery_method: deliveryMode,
-        });
-        const notification = await notifySellerOfOrders(result.order_ids);
-        setSellerEmailNotice(notification.message || (
-          notification.status === 'sent'
-            ? 'An email order notice was sent to the seller.'
-            : 'The order is visible in the seller dashboard, but seller email is not configured.'
-        ));
-        clearCart();
-        setStep('complete');
-        return;
-      }
-
       if (finalTotal <= 0) {
         const { data, error } = await supabase.rpc('checkout_fixed_items_with_fulfillment', {
           p_shipping_address: fullAddress,
@@ -357,16 +416,15 @@ export function CheckoutPage() {
       }
 
       const returnBase = `${window.location.origin}${window.location.pathname || '/'}`;
-      const { checkout_url, checkout_session_id } = await createPaymongoCheckout({
+      const { checkout_url, checkout_session_id } = await createStripeCheckout({
         items: orderItems,
         shipping_address: fullAddress,
         voucher_code: appliedVoucher?.code || null,
         delivery_method: deliveryMode,
-        payment_method: paymentMode,
-        success_url: `${returnBase}#/checkout?paymongo=success`,
-        cancel_url: `${returnBase}#/checkout?paymongo=cancel`,
+        success_url: `${returnBase}#/checkout?stripe=success&session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${returnBase}#/checkout?stripe=cancel`,
       });
-      sessionStorage.setItem(PAYMONGO_SESSION_KEY, JSON.stringify({ checkout_session_id }));
+      sessionStorage.setItem(STRIPE_SESSION_KEY, JSON.stringify({ checkout_session_id }));
       window.location.assign(checkout_url);
     } catch (error) {
       setCheckoutError(error instanceof Error ? error.message : 'Unable to place your order.');
@@ -378,7 +436,7 @@ export function CheckoutPage() {
   if (processing && step !== 'complete' && items.length === 0) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <p className="text-ink-500">Confirming your PayMongo payment...</p>
+        <p className="text-ink-500">Confirming your payment...</p>
       </div>
     );
   }
@@ -400,13 +458,11 @@ export function CheckoutPage() {
         </div>
         <h1 className="font-serif text-2xl font-bold text-ink-900 mb-2">Order Placed Successfully</h1>
         <p className="text-sm text-ink-500 mb-6">
-          {paymentMode === 'gcash_demo'
-            ? 'GCash demo completed. No payment was collected; this order is clearly marked as simulated.'
-            : paymentMode === 'cash_on_delivery'
+          {paymentMode === 'cash_on_delivery'
             ? 'Your order is placed. Pay the seller or courier directly when you receive your item. No online payment was collected.'
             : deliveryMode === 'pickup'
-            ? 'Your items are ready for pickup at the boutique in Cebu. Coordinate with the seller for pickup details.'
-            : 'Your items will be delivered via local courier within Cebu. Payment is held in escrow until delivery confirmation.'}
+            ? 'Your online payment was confirmed. Coordinate pickup details with the seller; ThriftSync handles seller payout outside the app.'
+            : 'Your online payment was confirmed. Your items will be delivered via local courier within Cebu; ThriftSync handles seller payout outside the app.'}
         </p>
         {sellerEmailNotice && (
           <p role="status" className="text-sm text-ink-600 mb-6">{sellerEmailNotice}</p>
@@ -749,20 +805,16 @@ export function CheckoutPage() {
                 <div className="grid gap-2 sm:grid-cols-2">
                   <button
                     type="button"
-                    onClick={() => setPaymentMode(gcashSimulationEnabled ? 'gcash_demo' : 'gcash')}
+                    onClick={() => setPaymentMode('stripe')}
                     className={cn(
                       'rounded-lg border-2 p-3 text-left transition-colors',
                       paymentMode !== 'cash_on_delivery' ? 'border-ink-900 bg-ink-50' : 'border-ink-200 hover:border-ink-300',
                     )}
                   >
                     <span className="mb-2 flex items-center gap-2 text-sm font-medium text-ink-900">
-                      <GCashIcon /> GCash online
+                      <CreditCard className="h-5 w-5 shrink-0" /> Stripe online checkout
                     </span>
-                    <span className="block text-xs text-ink-500">
-                      {gcashSimulationEnabled
-                        ? 'Demo only: no money is collected.'
-                        : 'Pay online through PayMongo.'}
-                    </span>
+                    <span className="block text-xs text-ink-500">Pay securely on Stripe. Available payment methods depend on your location.</span>
                   </button>
                   <button
                     type="button"
@@ -787,9 +839,7 @@ export function CheckoutPage() {
                 <p className="text-xs text-sage-800">
                   {paymentMode === 'cash_on_delivery'
                     ? <>Pay <strong>{formatPrice(finalTotal)}</strong> directly to the seller or courier when your item arrives. No online payment is collected.</>
-                    : paymentMode === 'gcash_demo'
-                      ? <>This GCash demo records <strong>{formatPrice(finalTotal)}</strong> as a simulated payment. No money is collected.</>
-                      : <>Pay <strong>{formatPrice(finalTotal)}</strong> online with GCash through PayMongo{isPaymongoTestMode ? ' (test mode)' : ''}. Items are reserved for 20 minutes while you complete payment.</>}
+                    : <>Pay <strong>{formatPrice(finalTotal)}</strong> online through Stripe Checkout. Items are reserved while you complete payment.</>}
                 </p>
               </div>
 
@@ -799,12 +849,10 @@ export function CheckoutPage() {
                   {processing
                     ? paymentMode === 'cash_on_delivery'
                       ? 'Placing order…'
-                      : paymentMode === 'gcash_demo' ? 'Simulating GCash...' : 'Redirecting to PayMongo...'
+                      : 'Redirecting to Stripe...'
                     : paymentMode === 'cash_on_delivery'
                       ? `Place order — pay ${formatPrice(finalTotal)} on receipt`
-                      : paymentMode === 'gcash_demo'
-                        ? `Run GCash demo — ${formatPrice(finalTotal)}`
-                        : `Pay with GCash — ${formatPrice(finalTotal)}`}
+                      : `Pay online — ${formatPrice(finalTotal)}`}
                 </button>
               </div>
             </div>
@@ -849,16 +897,6 @@ function StepDot({ active, done, label }: { active: boolean; done: boolean; labe
       </div>
       <span className={`text-xs font-medium ${active ? 'text-ink-900' : 'text-ink-400'}`}>{label}</span>
     </div>
-  );
-}
-
-function GCashIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 64 32" className="h-7 w-14 shrink-0">
-      <rect x="1" y="1" width="62" height="30" rx="8" fill="#007DFE" />
-      <path d="M17 9a8 8 0 1 0 6 13.3V17h-6v3h2.5a4.5 4.5 0 1 1 .1-7.3l2.2-2.2A7.9 7.9 0 0 0 17 9Z" fill="#fff" />
-      <text x="29" y="20" fill="#fff" fontFamily="Arial, sans-serif" fontSize="10" fontWeight="700">GCash</text>
-    </svg>
   );
 }
 
